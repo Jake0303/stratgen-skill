@@ -765,11 +765,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
         double trailDd = _peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose"); return; }}
-        if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose"); return; }}
-        if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose"); return; }}
-        if (actNbL > 0 && barsHeld >= actNbL) {{ ExitLong("NBars_BarClose"); return; }}
-        if (longExitSignal) {{ ExitLong("SignalExit_BarClose"); return; }}
+        if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose", "SG_Long"); return; }}
+        if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose", "SG_Long"); return; }}
+        if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose", "SG_Long"); return; }}
+        if (actNbL > 0 && barsHeld >= actNbL) {{ ExitLong("NBars_BarClose", "SG_Long"); return; }}
+        if (longExitSignal) {{ ExitLong("SignalExit_BarClose", "SG_Long"); return; }}
         return;
       }}
       else if (Position.MarketPosition == MarketPosition.Short)
@@ -779,11 +779,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
         double trailDd = _peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose"); return; }}
-        if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose"); return; }}
-        if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose"); return; }}
-        if (actNbS > 0 && barsHeld >= actNbS) {{ ExitShort("NBars_BarClose"); return; }}
-        if (shortExitSignal) {{ ExitShort("SignalExit_BarClose"); return; }}
+        if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose", "SG_Short"); return; }}
+        if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose", "SG_Short"); return; }}
+        if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose", "SG_Short"); return; }}
+        if (actNbS > 0 && barsHeld >= actNbS) {{ ExitShort("NBars_BarClose", "SG_Short"); return; }}
+        if (shortExitSignal) {{ ExitShort("SignalExit_BarClose", "SG_Short"); return; }}
         return;
       }}
 

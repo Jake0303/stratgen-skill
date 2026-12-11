@@ -137,6 +137,21 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "profile": "discovery",
+        "name": "check_for_updates",
+        "description": "Check GitHub (Jake0303/stratgen-skill) for a newer version of the StratGen skill and MCP server.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "Bypass the 12-hour local cache and check GitHub immediately.",
+                }
+            },
+        },
+    },
+    {
+        "profile": "discovery",
         "name": "update_stratgen_settings",
         "description": "Update Global Execution Rules (slippage_ticks, round_trip_commission, exit_on_bar_close), account principal, risk params, or custom Pillar gates.",
         "inputSchema": {

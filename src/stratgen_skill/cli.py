@@ -7,6 +7,7 @@ import json
 import sys
 from pathlib import Path
 
+from stratgen_skill import __version__
 from stratgen_skill.auth import (
     DEFAULT_CLOUD_URL,
     clear_cloud_credentials,
@@ -15,6 +16,7 @@ from stratgen_skill.auth import (
 )
 from stratgen_skill.mcp_server import StratGenMcpServer
 from stratgen_skill.router import StratGenRouter
+from stratgen_skill.updater import check_for_updates
 
 
 def main() -> None:
@@ -37,6 +39,8 @@ def main() -> None:
     sub.add_parser("logout", help="Clear StratGen Cloud Pro credentials and revert to Free Local Python Mode.")
     sub.add_parser("status", help="Show active mode, engine, and Global Execution Rules.")
     sub.add_parser("doctor", help="Verify Python dependencies, sample data, and engine readiness.")
+    p_upd = sub.add_parser("check-updates", help="Check GitHub for a newer stratgen-skill release.")
+    p_upd.add_argument("--force", action="store_true", help="Bypass the 12-hour cache and check GitHub now.")
 
     args = parser.parse_args()
     ws = Path(args.workspace) if args.workspace else None
@@ -51,6 +55,9 @@ def main() -> None:
         router = StratGenRouter(workspace_dir=ws, mode=args.mode)
         print(json.dumps(router.get_status(), indent=2))
         return
+    if args.command == "check-updates":
+        print(json.dumps(check_for_updates(force=args.force), indent=2))
+        return
     if args.command == "doctor":
         router = StratGenRouter(workspace_dir=ws, mode=args.mode)
         syms = router.data.list_symbols()
@@ -58,6 +65,7 @@ def main() -> None:
             json.dumps(
                 {
                     "status": "healthy",
+                    "version": __version__,
                     "mode": resolve_execution_mode(args.mode),
                     "available_symbols": len(syms),
                     "global_rules": {
@@ -65,6 +73,7 @@ def main() -> None:
                         "round_trip_commission": router.settings.round_trip_commission,
                         "exit_on_bar_close": router.settings.exit_on_bar_close,
                     },
+                    "update_check": check_for_updates(force=False),
                 },
                 indent=2,
             )

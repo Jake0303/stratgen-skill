@@ -11,8 +11,10 @@ from typing import Dict, Any, List, Optional
 
 import pandas as pd
 
+from stratgen_skill import __version__
 from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
 from stratgen_skill.config import StratGenSettings
+from stratgen_skill.updater import build_update_notice, check_for_updates
 from stratgen_skill.engine.backtester import run_bar_close_backtest
 from stratgen_skill.engine.codegen import (
     generate_multicharts_code,
@@ -43,6 +45,7 @@ class StratGenRouter:
         self.last_backtest: Optional[Dict[str, Any]] = None
         self.last_walkforward: Optional[Dict[str, Any]] = None
         self.last_monte_carlo: Optional[Dict[str, Any]] = None
+        self._last_notified_version: Optional[str] = None
         self.holdout_lock: Dict[str, Any] = {
             "reserved": False,
             "consumed": False,
@@ -58,6 +61,7 @@ class StratGenRouter:
         return {
             "status": "ok",
             "server": "StratGen Portable Skill & MCP Server",
+            "version": __version__,
             **mode_info,
             "global_rules": {
                 "slippage_ticks": self.settings.slippage_ticks,
@@ -67,6 +71,7 @@ class StratGenRouter:
             "workspace_dir": str(self.workspace_dir),
             "portfolio_strategies": len(self.portfolio.strategies),
             "blind_holdout_lock": self.holdout_lock,
+            "update_check": check_for_updates(force=False),
         }
 
     def _forward_to_cloud(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -102,21 +107,46 @@ class StratGenRouter:
                 return {"status": "error", "cloud_error": body["error"]}
             return body.get("result", body)
 
+    def _maybe_attach_update_notice(self, tool_name: str, result: Dict[str, Any]) -> Dict[str, Any]:
+        if tool_name == "check_for_updates" or not isinstance(result, dict):
+            return result
+        check = check_for_updates(force=False)
+        notice = build_update_notice(check)
+        if notice and notice["latest_version"] != self._last_notified_version:
+            self._last_notified_version = notice["latest_version"]
+            enriched = dict(result)
+            enriched["update_available"] = notice
+            return enriched
+        return result
+
     def dispatch(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         arguments = args or {}
+        # Local version check always runs against the installed client/MCP package
+        if tool_name == "check_for_updates":
+            return self._tool_check_for_updates(arguments)
+
         mode_info = resolve_execution_mode(self.requested_mode)
         if mode_info["mode"] == "cloud_pro" and mode_info["authenticated"]:
-            return self._forward_to_cloud(tool_name, arguments)
+            result = self._forward_to_cloud(tool_name, arguments)
+            return self._maybe_attach_update_notice(tool_name, result)
 
         handler = getattr(self, f"_tool_{tool_name}", None)
         if handler is None:
             return {"status": "error", "error": f"Unknown StratGen tool: {tool_name}"}
         try:
-            return handler(arguments)
+            result = handler(arguments)
         except Exception as ex:
             return {"status": "error", "tool": tool_name, "error": str(ex)}
+        return self._maybe_attach_update_notice(tool_name, result)
 
     # --- Pillar 1: Idea Generation & Settings ---
+
+    def _tool_check_for_updates(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        force = bool(args.get("force", True))
+        res = check_for_updates(force=force)
+        if res.get("update_available") and res.get("latest_version"):
+            self._last_notified_version = res["latest_version"]
+        return res
 
     def _tool_get_available_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
         cat = args.get("category", "All")

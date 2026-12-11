@@ -18,6 +18,12 @@ Before running **any** simulation (Pillars 2, 3, or 5), ensure these defaults ar
 - **Commission:** `$4.00` Round-Trip commission (`round_trip_commission = 4.0`).
 - **Exit Execution:** **Exit on bar close** (`exit_on_bar_close = true`) for Profit Target (PT), Stop Loss (SL), Trailing Stop (Trail), and indicator/signal exits. Never assume optimistic intrabar fills.
 
+## Version & Update Checks
+
+- If any MCP tool response includes an `update_available` object, mention it briefly to the user **once** with the `upgrade_command` and remind them to restart the MCP server and start a new conversation so both the engine and `SKILL.md` reload.
+- If the user asks whether `stratgen-skill` is up to date, call `check_for_updates(force=true)`.
+- Users can disable automatic update checks by setting `STRATGEN_NO_UPDATE_CHECK=1`.
+
 ---
 
 ## The 5 Chronological Pillars (Strict Gated Workflow)
