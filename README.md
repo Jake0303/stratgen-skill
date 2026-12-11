@@ -1,4 +1,4 @@
-# StratGen Skill — Portable AI Quant Research & Backtesting
+# StratGen Skill Portable AI Quant Research & Backtesting
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-green.svg)](pyproject.toml)
@@ -6,7 +6,7 @@
 
 **StratGen Skill** is a portable, dynamic AI quantitative trading skill and MCP server for **Gemini (Antigravity / Gemini CLI)**, **Claude (Claude Code / Claude Desktop / Claude.ai)**, and **OpenAI (Codex CLI / ChatGPT / Agents SDK)**.
 
-Run institutional-grade strategy research with **zero StratGen Desktop install**:
+Run institutional-grade strategy research with **zero Desktop install**:
 - **5 Chronological Pillars** enforced as strict pass/fail gates (Idea Generation → 1–2 Yr Backtest → 6–8 Yr Walk-Forward → 1,000-Sim OOS Monte Carlo → 6-Month Incubation / Blind 6-Month One-Shot Holdout).
 - **Global Realism Defaults** baked into every run: **2 ticks slippage**, **\$4.00 round-trip commission**, and **exit on bar close** for Profit Target, Stop Loss, Trailing Stop, and signal exits.
 - **Full Portfolio Lab** parity: Multi-strategy portfolios, Incubation PnL check, Portfolio Monte Carlo, Combined Equity Curves, Correlation Matrix, Parameter Heatmaps, Combine Long+Short, and **NinjaTrader 8 / TradeStation / Python** code export.
