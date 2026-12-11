@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stratgen-skill"
+version = "0.1.0"
+description = "Portable dynamic AI quantitative trading skill & MCP server for Gemini, Claude, and OpenAI — 5-Pillar validation, fast vectorized Python engine, full Portfolio Lab, and optional Tensor v2 Cloud Pro."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+authors = [{ name = "Jacob Amaral" }]
+keywords = ["quant", "trading", "backtesting", "walk-forward", "monte-carlo", "mcp", "ai-skill", "claude", "gemini", "openai"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Financial and Insurance Industry",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "numpy>=1.24.0",
+    "pandas>=2.0.0",
+]
+
+[project.optional-dependencies]
+fast = ["numba>=0.59.0"]
+dev = ["pytest>=8.0.0"]
+
+[project.urls]
+Homepage = "https://github.com/Jake0303/stratgen-skill"
+Repository = "https://github.com/Jake0303/stratgen-skill"
+Issues = "https://github.com/Jake0303/stratgen-skill/issues"
+
+[project.scripts]
+stratgen-skill = "stratgen_skill.cli:main"
+stratgen-mcp = "stratgen_skill.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

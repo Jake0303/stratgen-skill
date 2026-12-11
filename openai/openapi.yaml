@@ -1,0 +1,47 @@
+openapi: 3.1.0
+info:
+  title: StratGen Cloud Pro & Local MCP HTTP API
+  version: 0.1.0
+  description: >
+    Portable 5-Pillar Quantitative Trading API for OpenAI ChatGPT Actions, Agents SDK,
+    Claude, and Gemini. Runs locally via `stratgen-skill --http` or on StratGen Cloud Pro
+    (Tensor v2 engine + multi-portfolio persistence).
+servers:
+  - url: https://mcp.stratgen.ai
+    description: StratGen Cloud Pro (Tensor v2 + Persistent Multi-Portfolio Workspace)
+  - url: http://127.0.0.1:5199
+    description: Local Free Python MCP HTTP Server
+paths:
+  /api/status:
+    get:
+      operationId: getStatus
+      summary: Check engine mode (local Python vs. Cloud Tensor v2) and active defaults
+      responses:
+        "200":
+          description: Server status and global execution defaults
+  /mcp:
+    post:
+      operationId: callMcpTool
+      summary: Execute any StratGen MCP JSON-RPC 2.0 request (tools/list, tools/call)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jsonrpc, id, method]
+              properties:
+                jsonrpc:
+                  type: string
+                  example: "2.0"
+                id:
+                  type: integer
+                  example: 1
+                method:
+                  type: string
+                  enum: [initialize, tools/list, tools/call, resources/list, resources/read]
+                params:
+                  type: object
+      responses:
+        "200":
+          description: JSON-RPC 2.0 response

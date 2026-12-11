@@ -1,0 +1,533 @@
+"""Zero-dependency MCP JSON-RPC 2.0 Server (stdio + Streamable HTTP) with Dynamic Tool Profiles."""
+
+from __future__ import annotations
+
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Dict, Any, List, Optional
+
+from stratgen_skill import __version__
+from stratgen_skill.engine.indicators import SIGNAL_CATALOG
+from stratgen_skill.router import StratGenRouter
+
+
+# Tool registry tagged by dynamic profile so LLMs only load needed schemas
+TOOL_SPECS: List[Dict[str, Any]] = [
+    # --- Discovery Profile (Pillars 1 & 2) ---
+    {
+        "profile": "discovery",
+        "name": "get_available_signals",
+        "description": "Pillar 1: List native StratGen technical indicators and any installed custom signals.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": ["All", "MovingAverage", "BandsAndChannels", "Oscillators", "MeanReversionAndVolatility"],
+                }
+            },
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "get_imported_data_symbols",
+        "description": "Pillar 1: List imported CSV datasets and built-in synthetic sample symbols with date ranges.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "discovery",
+        "name": "import_csv_data",
+        "description": "Pillar 1: Import a local OHLCV CSV file into the StratGen workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "csv_path": {"type": "string"},
+                "symbol": {"type": "string"},
+                "timeframe": {"type": "string", "default": "Daily"},
+            },
+            "required": ["csv_path", "symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "get_stratgen_settings",
+        "description": "Inspect active Global Execution Rules (2 ticks slippage, $4 RT commission, exit on bar close) and 5-Pillar thresholds.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "discovery",
+        "name": "update_stratgen_settings",
+        "description": "Update Global Execution Rules (slippage_ticks, round_trip_commission, exit_on_bar_close), account principal, risk params, or custom Pillar gates.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "slippage_ticks": {"type": "number"},
+                "round_trip_commission": {"type": "number"},
+                "exit_on_bar_close": {"type": "boolean"},
+                "principal_account_size": {"type": "number"},
+                "contracts": {"type": "integer"},
+                "stop_loss_pct": {"type": "number"},
+                "profit_target_pct": {"type": "number"},
+                "trailing_stop_pct": {"type": "number"},
+                "min_ret_dd": {"type": "number"},
+                "max_dd_pct_of_principal": {"type": "number"},
+            },
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "set_active_signals",
+        "description": "Pillar 1: Activate specific entry and exit signal families.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "entry_signals": {"type": "array", "items": {"type": "string"}},
+                "exit_signals": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["entry_signals"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "compile_strategy_rules",
+        "description": "Pillar 1: Safely validate and compile entry/exit rule expressions (supports Python & C# operators).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "long_entry_expression": {"type": "string"},
+                "short_entry_expression": {"type": "string"},
+                "long_exit_expression": {"type": "string"},
+                "short_exit_expression": {"type": "string"},
+            },
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "register_custom_signal",
+        "description": "Pillar 1: Register a reusable named custom signal expression.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "expression": {"type": "string"}},
+            "required": ["name", "expression"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "remove_custom_signal",
+        "description": "Remove a registered custom signal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "get_installed_custom_signals",
+        "description": "List all registered custom signals.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "discovery",
+        "name": "run_backtest",
+        "description": "Pillar 2: Run short-window (1-2 yr) bar-close backtest enforcing Global Defaults (2 ticks slippage, $4 RT commission, exit on bar close) and evaluating Ret/DD > 2 & Max DD <= 10%.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "timeframe": {"type": "string"},
+                "years": {"type": "number", "default": 2.0},
+                "start_date": {"type": "string"},
+                "end_date": {"type": "string"},
+                "long_entry_expression": {"type": "string"},
+                "short_entry_expression": {"type": "string"},
+                "long_exit_expression": {"type": "string"},
+                "short_exit_expression": {"type": "string"},
+                "stop_loss_pct": {"type": "number"},
+                "profit_target_pct": {"type": "number"},
+                "trailing_stop_pct": {"type": "number"},
+                "min_ret_dd": {"type": "number"},
+                "max_dd_pct": {"type": "number"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "evaluate_backtest_results",
+        "description": "Pillar 2: Check whether the latest backtest passed Pillar 2 gates.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "discovery",
+        "name": "get_strategy_metrics",
+        "description": "Retrieve summary performance metrics from the latest backtest or walk-forward run.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    # --- Validation Profile (Pillars 3, 4 & 5B) ---
+    {
+        "profile": "validation",
+        "name": "run_walkforward_analysis",
+        "description": "Pillar 3: Run 6-8 year rolling Walk-Forward Analysis (excludes final 6 months by default for Pillar 5B blind holdout).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "timeframe": {"type": "string"},
+                "years": {"type": "number", "default": 7.0},
+                "windows": {"type": "integer", "default": 6},
+                "in_sample_ratio": {"type": "number", "default": 0.70},
+                "reserve_blind_holdout_months": {"type": "integer", "default": 6},
+                "long_entry_expression": {"type": "string"},
+                "short_entry_expression": {"type": "string"},
+                "long_exit_expression": {"type": "string"},
+                "short_exit_expression": {"type": "string"},
+                "sl_grid": {"type": "array", "items": {"type": "number"}},
+                "pt_grid": {"type": "array", "items": {"type": "number"}},
+                "min_ret_dd": {"type": "number"},
+                "max_dd_pct": {"type": "number"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "validation",
+        "name": "evaluate_walkforward_results",
+        "description": "Pillar 3: Evaluate stitched Walk-Forward OOS pass/fail gates (Ret/DD > 2, Max DD <= 10%).",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "validation",
+        "name": "run_monte_carlo_analysis",
+        "description": "Pillar 4 (or Portfolio): Run 1,000-simulation Monte Carlo strictly on WFO OOS trades (or combined portfolio trades) checking Median Ret/DD > 2.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope": {"type": "string", "enum": ["strategy", "portfolio"], "default": "strategy"},
+                "simulations": {"type": "integer", "default": 1000},
+                "oos_only": {"type": "boolean", "default": True},
+                "starting_equity": {"type": "number"},
+                "confidence_level": {"type": "number", "default": 0.95},
+                "min_median_ret_dd": {"type": "number", "default": 2.0},
+            },
+        },
+    },
+    {
+        "profile": "validation",
+        "name": "run_blind_holdout_backtest",
+        "description": "Pillar 5B: Run a strictly ONE-SHOT blind backtest on the reserved final 6 months excluded from Pillar 3 using locked WFO parameters.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "validation",
+        "name": "get_parameter_heatmap",
+        "description": "Generate a 2D parameter sensitivity heatmap matrix (Desktop Param Heatmap parity).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy_name": {"type": "string"},
+                "parameter_x": {"type": "string", "default": "stop_loss_pct"},
+                "parameter_y": {"type": "string", "default": "profit_target_pct"},
+                "x_values": {"type": "array", "items": {"type": "number"}},
+                "y_values": {"type": "array", "items": {"type": "number"}},
+                "metric": {"type": "string", "enum": ["Ret/DD", "Sharpe", "Net Profit", "Max Drawdown", "Trades"], "default": "Ret/DD"},
+            },
+        },
+    },
+    # --- Portfolio & Export Profile (Pillar 5 + All 12 Desktop Portfolio Tools) ---
+    {
+        "profile": "portfolio",
+        "name": "get_portfolio_summary",
+        "description": "Desktop Portfolio parity: View all portfolio strategies, Incubation PnL, and combined portfolio metrics.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "profile": "portfolio",
+        "name": "manage_portfolio",
+        "description": "Desktop Portfolio parity: summary, add, remove, rename, clear, save, or load portfolio strategies.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["summary", "add", "remove", "rename", "clear", "save", "load"]},
+                "strategy_id": {"type": "string"},
+                "strategy_name": {"type": "string"},
+                "new_name": {"type": "string"},
+                "portfolio_file": {"type": "string"},
+                "added_on": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "build_strategy_portfolio",
+        "description": "Build and evaluate a multi-symbol Walk-Forward portfolio and add strategies to Portfolio Manager.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbols": {"type": "array", "items": {"type": "string"}},
+                "timeframe": {"type": "string", "default": "Daily"},
+                "long_entry_expression": {"type": "string"},
+                "long_exit_expression": {"type": "string"},
+                "windows": {"type": "integer", "default": 4},
+                "add_to_portfolio": {"type": "boolean", "default": True},
+            },
+            "required": ["symbols"],
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "check_portfolio_incubation",
+        "description": "Desktop 'Check PnL' parity: Evaluate post-Added On Incubation PnL & Return % for all portfolio strategies (Pillar 5A).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"as_of_date": {"type": "string"}},
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "get_portfolio_equity_curve",
+        "description": "Desktop 'Equity' parity: Compute combined portfolio equity/drawdown curve and optional standalone HTML report.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "starting_equity": {"type": "number"},
+                "export_html": {"type": "boolean", "default": True},
+            },
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "run_correlation_analysis",
+        "description": "Desktop 'Correlation' parity: Compute pairwise Pearson correlation matrix across portfolio strategies.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy_names": {"type": "array", "items": {"type": "string"}},
+                "metric": {"type": "string", "enum": ["DailyPnL", "EquityCurve"], "default": "DailyPnL"},
+            },
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "combine_portfolio_long_short",
+        "description": "Desktop 'Combine L+S' parity: Merge a Long portfolio strategy and a Short portfolio strategy into one combined L+S strategy.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "long_strategy": {"type": "string"},
+                "short_strategy": {"type": "string"},
+                "combined_name": {"type": "string"},
+            },
+            "required": ["long_strategy", "short_strategy"],
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "generate_ninjatrader_code",
+        "description": "Pillar 5: Generate NinjaTrader 8 C# strategy code with Calculate.OnBarClose and Global Rules.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "generate_tradestation_code",
+        "description": "Pillar 5: Generate TradeStation EasyLanguage strategy code.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "generate_python_code",
+        "description": "Pillar 5: Generate standalone Python strategy code.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "export_trades",
+        "description": "Export simulated trade ledger to CSV or JSON.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "format": {"type": "string", "enum": ["csv", "json"], "default": "csv"},
+                "strategy_name": {"type": "string"},
+                "destination_path": {"type": "string"},
+            },
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "cloud_workspace",
+        "description": "StratGen Cloud Pro (Tensor v2): Save/load multiple portfolios, backtests, walk-forwards, Monte Carlos, and correlations in the cloud.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "save", "load", "share"]},
+                "workspace_name": {"type": "string"},
+            },
+        },
+    },
+]
+
+
+def get_tools_for_profile(profile: str = "all") -> List[Dict[str, Any]]:
+    prof = (profile or "all").lower()
+    allowed_map = {
+        "discovery": {"discovery"},
+        "validation": {"discovery", "validation"},
+        "portfolio": {"portfolio"},
+        "all": {"discovery", "validation", "portfolio"},
+    }
+    allowed = allowed_map.get(prof, {"discovery", "validation", "portfolio"})
+    return [
+        {"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"]}
+        for t in TOOL_SPECS
+        if t["profile"] in allowed
+    ]
+
+
+class StratGenMcpServer:
+    """Standards-compliant MCP JSON-RPC 2.0 handler supporting stdio and Streamable HTTP."""
+
+    def __init__(self, router: Optional[StratGenRouter] = None, profile: str = "all"):
+        self.router = router or StratGenRouter()
+        self.profile = profile
+
+    def handle_jsonrpc(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        req_id = request.get("id")
+        method = request.get("method", "")
+        params = request.get("params") or {}
+
+        # Notifications have no id and require no response
+        if req_id is None and method.startswith("notifications/"):
+            return None
+
+        if method == "initialize":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": "2025-03-26",
+                    "serverInfo": {"name": "stratgen-skill", "version": __version__},
+                    "capabilities": {"tools": {"listChanged": True}, "resources": {}},
+                },
+            }
+
+        if method == "tools/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"tools": get_tools_for_profile(self.profile)},
+            }
+
+        if method == "tools/call":
+            tool_name = params.get("name", "")
+            tool_args = params.get("arguments") or {}
+            result = self.router.dispatch(tool_name, tool_args)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(result, indent=2)}],
+                    "isError": result.get("status") == "error",
+                },
+            }
+
+        if method == "resources/list":
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "resources": [
+                        {"uri": "stratgen://catalog/signals", "name": "StratGen Native Signal Catalog", "mimeType": "application/json"},
+                        {"uri": "stratgen://settings/global", "name": "StratGen Global Rules & Pillar Thresholds", "mimeType": "application/json"},
+                        {"uri": "stratgen://data/symbols", "name": "StratGen Available Data Symbols", "mimeType": "application/json"},
+                    ]
+                },
+            }
+
+        if method == "resources/read":
+            uri = params.get("uri", "")
+            if uri == "stratgen://catalog/signals":
+                text = json.dumps(SIGNAL_CATALOG, indent=2)
+            elif uri == "stratgen://settings/global":
+                text = json.dumps(self.router.settings.to_dict(), indent=2)
+            elif uri == "stratgen://data/symbols":
+                text = json.dumps(self.router.data.list_symbols(), indent=2)
+            else:
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown resource URI: {uri}"}}
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"contents": [{"uri": uri, "mimeType": "application/json", "text": text}]},
+            }
+
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32601, "message": f"Method not found: {method}"},
+        }
+
+    def run_stdio(self) -> None:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                req = json.loads(line)
+                resp = self.handle_jsonrpc(req)
+                if resp is not None:
+                    sys.stdout.write(json.dumps(resp) + "\n")
+                    sys.stdout.flush()
+            except Exception as ex:
+                err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(ex)}}
+                sys.stdout.write(json.dumps(err) + "\n")
+                sys.stdout.flush()
+
+    def run_http(self, host: str = "127.0.0.1", port: int = 5199) -> None:
+        server_ref = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, code: int, payload: Dict[str, Any]) -> None:
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                if self.path in ("/", "/status", "/api/status"):
+                    self._send(200, server_ref.router.get_status())
+                else:
+                    self._send(404, {"error": "Not found"})
+
+            def do_POST(self) -> None:
+                if self.path in ("/mcp", "/api/mcp", "/message"):
+                    length = int(self.headers.get("Content-Length", "0"))
+                    body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    resp = server_ref.handle_jsonrpc(body)
+                    self._send(200, resp or {"status": "accepted"})
+                else:
+                    self._send(404, {"error": "Not found"})
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+        httpd = ThreadingHTTPServer((host, port), Handler)
+        sys.stderr.write(f"[stratgen-mcp] Streamable HTTP MCP server listening on http://{host}:{port}/mcp\n")
+        httpd.serve_forever()
+
+
+def main() -> None:
+    from stratgen_skill.cli import main as cli_main
+
+    cli_main()

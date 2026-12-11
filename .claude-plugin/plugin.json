@@ -1,0 +1,18 @@
+{
+  "name": "stratgen",
+  "version": "0.1.0",
+  "description": "Portable AI quantitative trading skill enforcing the 5 Chronological Pillars, Global Realism Defaults, and full Portfolio Lab parity.",
+  "author": {
+    "name": "Jacob Amaral",
+    "url": "https://github.com/Jake0303"
+  },
+  "repository": "https://github.com/Jake0303/stratgen-skill",
+  "license": "MIT",
+  "skills": ["./"],
+  "mcpServers": {
+    "stratgen": {
+      "command": "uvx",
+      "args": ["stratgen-skill", "--profile", "all"]
+    }
+  }
+}

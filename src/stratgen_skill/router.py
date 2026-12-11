@@ -1,0 +1,651 @@
+"""Unified tool router: runs all 5 Pillars + 12 Portfolio tools locally in Python or forwards to StratGen Cloud Pro."""
+
+from __future__ import annotations
+
+import csv
+import json
+import urllib.request
+from copy import deepcopy
+from pathlib import Path
+from typing import Dict, Any, List, Optional
+
+import pandas as pd
+
+from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
+from stratgen_skill.config import StratGenSettings
+from stratgen_skill.engine.backtester import run_bar_close_backtest
+from stratgen_skill.engine.codegen import (
+    generate_ninjatrader8_code,
+    generate_python_code,
+    generate_tradestation_code,
+)
+from stratgen_skill.engine.data import DataRegistry
+from stratgen_skill.engine.indicators import SIGNAL_CATALOG, validate_rule_expression
+from stratgen_skill.engine.montecarlo import run_monte_carlo
+from stratgen_skill.engine.portfolio import PortfolioManager, compute_parameter_heatmap
+from stratgen_skill.engine.walkforward import run_walkforward
+
+
+class StratGenRouter:
+    """Executes StratGen tools in Free Local Python Mode or forwards to StratGen Cloud Pro (Tensor v2)."""
+
+    def __init__(self, workspace_dir: Optional[Path] = None, mode: str = "auto"):
+        self.workspace_dir = workspace_dir or (Path.cwd() / ".stratgen_workspace")
+        self.workspace_dir.mkdir(parents=True, exist_ok=True)
+        self.requested_mode = mode
+        self.settings = StratGenSettings()
+        self.data = DataRegistry(self.workspace_dir)
+        self.portfolio = PortfolioManager(self.workspace_dir)
+        self.custom_signals: Dict[str, str] = {}
+
+        # Session state for Pillar 1 -> 5 chronological tracking
+        self.last_backtest: Optional[Dict[str, Any]] = None
+        self.last_walkforward: Optional[Dict[str, Any]] = None
+        self.last_monte_carlo: Optional[Dict[str, Any]] = None
+        self.holdout_lock: Dict[str, Any] = {
+            "reserved": False,
+            "consumed": False,
+            "symbol": None,
+            "holdout_start_date": None,
+            "holdout_end_date": None,
+            "locked_params": None,
+            "locked_rules": None,
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        mode_info = resolve_execution_mode(self.requested_mode)
+        return {
+            "status": "ok",
+            "server": "StratGen Portable Skill & MCP Server",
+            **mode_info,
+            "global_rules": {
+                "slippage_ticks": self.settings.slippage_ticks,
+                "round_trip_commission": self.settings.round_trip_commission,
+                "exit_on_bar_close": self.settings.exit_on_bar_close,
+            },
+            "workspace_dir": str(self.workspace_dir),
+            "portfolio_strategies": len(self.portfolio.strategies),
+            "blind_holdout_lock": self.holdout_lock,
+        }
+
+    def _forward_to_cloud(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        creds = load_cloud_credentials()
+        api_key = creds.get("api_key")
+        url = creds.get("cloud_url")
+        if not api_key or not url:
+            return {
+                "status": "error",
+                "error": "StratGen Cloud Pro requires authentication. Run `stratgen-skill login --api-key YOUR_KEY`.",
+                "upgrade_url": "https://stratgen.ai/cloud-pro",
+            }
+        payload = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            if "error" in body:
+                return {"status": "error", "cloud_error": body["error"]}
+            return body.get("result", body)
+
+    def dispatch(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        arguments = args or {}
+        mode_info = resolve_execution_mode(self.requested_mode)
+        if mode_info["mode"] == "cloud_pro" and mode_info["authenticated"]:
+            return self._forward_to_cloud(tool_name, arguments)
+
+        handler = getattr(self, f"_tool_{tool_name}", None)
+        if handler is None:
+            return {"status": "error", "error": f"Unknown StratGen tool: {tool_name}"}
+        try:
+            return handler(arguments)
+        except Exception as ex:
+            return {"status": "error", "tool": tool_name, "error": str(ex)}
+
+    # --- Pillar 1: Idea Generation & Settings ---
+
+    def _tool_get_available_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        cat = args.get("category", "All")
+        if cat and cat != "All" and cat in SIGNAL_CATALOG:
+            catalog = {cat: SIGNAL_CATALOG[cat]}
+        else:
+            catalog = SIGNAL_CATALOG
+        return {"status": "success", "catalog": catalog, "custom_signals": self.custom_signals}
+
+    def _tool_get_stratgen_settings(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "settings": self.settings.to_dict()}
+
+    def _tool_update_stratgen_settings(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        self.settings.update(**args)
+        return {"status": "success", "settings": self.settings.to_dict()}
+
+    def _tool_get_imported_data_symbols(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "symbols": self.data.list_symbols()}
+
+    def _tool_import_csv_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.import_csv(
+            csv_path=args["csv_path"],
+            symbol=args["symbol"],
+            timeframe=args.get("timeframe", "Daily"),
+        )
+
+    def _tool_set_active_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        self.settings.active_entry_signals = list(args.get("entry_signals", []))
+        self.settings.active_exit_signals = list(args.get("exit_signals", []))
+        return {
+            "status": "success",
+            "active_entry_signals": self.settings.active_entry_signals,
+            "active_exit_signals": self.settings.active_exit_signals,
+        }
+
+    def _tool_compile_strategy_rules(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        errors = []
+        normalized = {}
+        for key in ("long_entry_expression", "short_entry_expression", "long_exit_expression", "short_exit_expression"):
+            expr = args.get(key)
+            if expr:
+                chk = validate_rule_expression(expr)
+                if not chk["valid"]:
+                    errors.append(f"{key}: {chk['error']}")
+                else:
+                    normalized[key] = chk["normalized"]
+        if errors:
+            return {"status": "error", "compiled": False, "errors": errors}
+        return {"status": "success", "compiled": True, "normalized": normalized}
+
+    def _tool_register_custom_signal(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name = args["name"].strip()
+        expr = args["expression"].strip()
+        chk = validate_rule_expression(expr)
+        if not chk["valid"]:
+            return {"status": "error", "error": chk["error"]}
+        self.custom_signals[name] = expr
+        return {"status": "success", "registered": name, "expression": expr}
+
+    def _tool_remove_custom_signal(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name = args["name"].strip()
+        removed = self.custom_signals.pop(name, None) is not None
+        return {"status": "success", "removed": removed, "name": name}
+
+    def _tool_get_installed_custom_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return {"status": "success", "custom_signals": self.custom_signals}
+
+    # --- Pillar 2: Short-Window Initial Backtest (1-2 Years) ---
+
+    def _tool_run_backtest(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        symbol = args.get("symbol", self.settings.active_symbol)
+        timeframe = args.get("timeframe", self.settings.active_timeframe)
+        years = float(args.get("years", self.settings.pillar2_years))
+
+        df = self.data.load_bars(
+            symbol=symbol,
+            timeframe=timeframe,
+            start_date=args.get("start_date"),
+            end_date=args.get("end_date"),
+        )
+        # If no explicit start/end date given, slice Pillar 2 window (1-2 yrs) BEFORE the 6-month blind holdout
+        if not args.get("start_date") and not args.get("end_date"):
+            holdout_months = int(args.get("exclude_recent_months", self.settings.pillar5_holdout_months))
+            end_dt = pd.Timestamp(df["Date"].iloc[-1]) - pd.DateOffset(months=holdout_months)
+            start_dt = end_dt - pd.DateOffset(days=int(round(years * 365.25)))
+            df = df[(df["Date"] >= start_dt) & (df["Date"] <= end_dt)].reset_index(drop=True)
+
+        trial_cfg = deepcopy(self.settings)
+        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "stop_loss_pct", "profit_target_pct", "trailing_stop_pct", "stop_loss_dollars", "profit_target_dollars", "max_hold_bars", "principal_account_size", "contracts"):
+            if k in args and args[k] is not None:
+                setattr(trial_cfg, k, args[k])
+
+        res = run_bar_close_backtest(
+            df=df,
+            symbol=symbol,
+            long_entry_expr=args.get("long_entry_expression"),
+            short_entry_expr=args.get("short_entry_expression"),
+            long_exit_expr=args.get("long_exit_expression"),
+            short_exit_expr=args.get("short_exit_expression"),
+            settings=trial_cfg,
+            custom_signals=self.custom_signals,
+            min_ret_dd_override=args.get("min_ret_dd"),
+            max_dd_pct_override=args.get("max_dd_pct"),
+        )
+        res["pillar"] = 2
+        res["timeframe"] = timeframe
+        res["params"] = {
+            "stop_loss_pct": trial_cfg.stop_loss_pct,
+            "profit_target_pct": trial_cfg.profit_target_pct,
+            "trailing_stop_pct": trial_cfg.trailing_stop_pct,
+        }
+        self.last_backtest = res
+        return {
+            "status": "success",
+            "pillar": 2,
+            "symbol": res["symbol"],
+            "start_date": res["start_date"],
+            "end_date": res["end_date"],
+            "bars": res["bars"],
+            "global_rules_applied": res["global_rules_applied"],
+            "metrics": {k: v for k, v in res["metrics"].items() if k not in ("equity_curve", "daily_pnl")},
+        }
+
+    def _tool_evaluate_backtest_results(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.last_backtest:
+            return {"status": "error", "error": "No Pillar 2 backtest has been run yet."}
+        m = self.last_backtest["metrics"]
+        return {
+            "status": "success",
+            "pillar": 2,
+            "passed_pillar2": m["passed_gate"],
+            "ret_dd": m["ret_dd"],
+            "max_drawdown": m["max_drawdown"],
+            "max_drawdown_pct": m["max_drawdown_pct"],
+            "trades_count": m["trades_count"],
+            "gate_reasons": m["gate_reasons"],
+            "next_step": "Proceed to Pillar 3 (run_walkforward_analysis)" if m["passed_gate"] else "Refine signals in Pillar 1 before advancing.",
+        }
+
+    def _tool_get_strategy_metrics(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        source = self.last_walkforward or self.last_backtest
+        if not source:
+            return {"status": "error", "error": "No strategy run available yet."}
+        m = source.get("oos_metrics") or source.get("metrics")
+        return {"status": "success", "metrics": {k: v for k, v in m.items() if k not in ("equity_curve", "daily_pnl")}}
+
+    # --- Pillar 3: Rolling Walk-Forward Analysis (6-8 Years) ---
+
+    def _tool_run_walkforward_analysis(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        symbol = args.get("symbol", self.settings.active_symbol)
+        timeframe = args.get("timeframe", self.settings.active_timeframe)
+        years = float(args.get("years", self.settings.pillar3_years))
+        reserve_months = int(args.get("reserve_blind_holdout_months", self.settings.pillar5_holdout_months))
+
+        df = self.data.load_bars(symbol=symbol, timeframe=timeframe)
+        latest_dt = pd.Timestamp(df["Date"].iloc[-1])
+        # Slice to requested 6-8 years + reserved holdout tail so walkforward() can cleanly split & lock the holdout
+        start_dt = latest_dt - pd.DateOffset(days=int(round(years * 365.25))) - pd.DateOffset(months=reserve_months)
+        df = df[df["Date"] >= start_dt].reset_index(drop=True)
+
+        trial_cfg = deepcopy(self.settings)
+        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "principal_account_size", "contracts"):
+            if k in args and args[k] is not None:
+                setattr(trial_cfg, k, args[k])
+
+        res = run_walkforward(
+            df=df,
+            symbol=symbol,
+            long_entry_expr=args.get("long_entry_expression"),
+            short_entry_expr=args.get("short_entry_expression"),
+            long_exit_expr=args.get("long_exit_expression"),
+            short_exit_expr=args.get("short_exit_expression"),
+            settings=trial_cfg,
+            custom_signals=self.custom_signals,
+            windows=int(args.get("windows", 6)),
+            in_sample_ratio=float(args.get("in_sample_ratio", 0.70)),
+            reserve_blind_holdout_months=reserve_months,
+            sl_grid=args.get("sl_grid"),
+            pt_grid=args.get("pt_grid"),
+            min_ret_dd_override=args.get("min_ret_dd"),
+            max_dd_pct_override=args.get("max_dd_pct"),
+        )
+        res["timeframe"] = timeframe
+        self.last_walkforward = res
+
+        # Lock Pillar 5B anti-leakage holdout state
+        bh = res["blind_holdout"]
+        self.holdout_lock = {
+            "reserved": bh["reserved"],
+            "consumed": False,
+            "symbol": res["symbol"],
+            "timeframe": timeframe,
+            "holdout_start_date": bh["holdout_start_date"],
+            "holdout_end_date": bh["holdout_end_date"],
+            "locked_params": res["locked_final_params"],
+            "locked_rules": res["rules"],
+        }
+
+        return {
+            "status": "success",
+            "pillar": 3,
+            "symbol": res["symbol"],
+            "wfo_start_date": res["wfo_start_date"],
+            "wfo_end_date": res["wfo_end_date"],
+            "windows_completed": res["windows_completed"],
+            "blind_holdout": bh,
+            "locked_final_params": res["locked_final_params"],
+            "global_rules_applied": res["global_rules_applied"],
+            "oos_metrics": {k: v for k, v in res["oos_metrics"].items() if k not in ("equity_curve", "daily_pnl")},
+            "windows": res["windows"],
+        }
+
+    def _tool_evaluate_walkforward_results(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.last_walkforward:
+            return {"status": "error", "error": "No Pillar 3 Walk-Forward run available yet."}
+        m = self.last_walkforward["oos_metrics"]
+        return {
+            "status": "success",
+            "pillar": 3,
+            "passed_pillar3": m["passed_gate"],
+            "oos_ret_dd": m["ret_dd"],
+            "oos_max_drawdown": m["max_drawdown"],
+            "oos_max_drawdown_pct": m["max_drawdown_pct"],
+            "oos_trades_count": m["trades_count"],
+            "gate_reasons": m["gate_reasons"],
+            "next_step": "Proceed to Pillar 4 (run_monte_carlo_analysis with simulations=1000, oos_only=true)" if m["passed_gate"] else "Refine or split Long/Short in Pillar 3.",
+        }
+
+    # --- Pillar 4: Monte Carlo Stress Test (1,000 Sims on WFO OOS Trades Only or Portfolio) ---
+
+    def _tool_run_monte_carlo_analysis(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        scope = args.get("scope", "strategy")
+        simulations = int(args.get("simulations", self.settings.pillar4_mc_simulations))
+        oos_only = bool(args.get("oos_only", True))
+        starting_equity = float(args.get("starting_equity", self.settings.principal_account_size))
+        confidence_level = float(args.get("confidence_level", 0.95))
+        min_median = float(args.get("min_median_ret_dd", self.settings.pillar4_min_median_ret_dd))
+
+        if scope == "portfolio":
+            trades = self.portfolio.get_all_trades()
+            oos_only = False  # Portfolio combines all saved portfolio strategy trades
+        else:
+            if not self.last_walkforward:
+                return {
+                    "status": "error",
+                    "error": "Pillar 4 requires Pillar 3 Walk-Forward OOS trades. Run `run_walkforward_analysis` first (or pass scope='portfolio').",
+                }
+            trades = self.last_walkforward["oos_trades"]
+
+        res = run_monte_carlo(
+            trades=trades,
+            simulations=simulations,
+            starting_equity=starting_equity,
+            confidence_level=confidence_level,
+            oos_only=oos_only,
+            min_median_ret_dd=min_median,
+        )
+        res["scope"] = scope
+        self.last_monte_carlo = res
+        return res
+
+    # --- Pillar 5B: One-Shot Blind 6-Month Holdout Backtest ---
+
+    def _tool_run_blind_holdout_backtest(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.holdout_lock.get("reserved"):
+            return {
+                "status": "error",
+                "error": "No 6-month blind holdout window is reserved. Run Pillar 3 (`run_walkforward_analysis` with `reserve_blind_holdout_months=6`) first.",
+            }
+        if self.holdout_lock.get("consumed"):
+            return {
+                "status": "error",
+                "anti_leakage_block": True,
+                "error": "Blind 6-month holdout is strictly ONE-SHOT and has already been consumed for this Walk-Forward run. Re-testing/tuning on the holdout window is prohibited.",
+            }
+
+        symbol = self.holdout_lock["symbol"]
+        timeframe = self.holdout_lock["timeframe"]
+        start_dt = pd.Timestamp(self.holdout_lock["holdout_start_date"])
+        end_dt = pd.Timestamp(self.holdout_lock["holdout_end_date"])
+
+        # Load with 60-bar warmup so indicators are valid on day 1 of holdout
+        full_df = self.data.load_bars(symbol=symbol, timeframe=timeframe)
+        holdout_mask = full_df["Date"] >= start_dt
+        if not holdout_mask.any():
+            return {"status": "error", "error": "No bars found in reserved blind holdout range."}
+        first_idx = int(holdout_mask.idxmax())
+        warmup_start = max(0, first_idx - 60)
+        slice_df = full_df.iloc[warmup_start:].reset_index(drop=True)
+
+        locked_cfg = deepcopy(self.settings)
+        locked_params = self.holdout_lock["locked_params"]
+        locked_cfg.stop_loss_pct = locked_params["stop_loss_pct"]
+        locked_cfg.profit_target_pct = locked_params["profit_target_pct"]
+
+        rules = self.holdout_lock["locked_rules"]
+        res = run_bar_close_backtest(
+            df=slice_df,
+            symbol=symbol,
+            long_entry_expr=rules.get("long_entry"),
+            short_entry_expr=rules.get("short_entry"),
+            long_exit_expr=rules.get("long_exit"),
+            short_exit_expr=rules.get("short_exit"),
+            settings=locked_cfg,
+            custom_signals=self.custom_signals,
+            is_oos=True,
+        )
+        # Filter strictly to trades entered during the unseen holdout period
+        blind_trades = [t for t in res["trades"] if pd.Timestamp(t["entry_time"]) >= start_dt]
+        from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
+
+        blind_metrics = compute_performance_metrics(
+            trades=[TradeRecord(**t) for t in blind_trades],
+            principal_account_size=locked_cfg.principal_account_size,
+            min_ret_dd=0.0,  # Pillar 5B graduation check: profitable on blind 6-month holdout
+            max_dd_pct_of_principal=locked_cfg.max_dd_pct_of_principal,
+        )
+        profitable = blind_metrics["net_profit"] > 0 and blind_metrics["max_drawdown_pct"] <= locked_cfg.max_dd_pct_of_principal
+        self.holdout_lock["consumed"] = True
+
+        return {
+            "status": "success",
+            "pillar": "5B_Blind_Holdout",
+            "one_shot_consumed": True,
+            "symbol": symbol,
+            "holdout_start_date": start_dt.strftime("%Y-%m-%d"),
+            "holdout_end_date": end_dt.strftime("%Y-%m-%d"),
+            "locked_params": locked_params,
+            "blind_metrics": {k: v for k, v in blind_metrics.items() if k not in ("equity_curve", "daily_pnl")},
+            "graduated_to_live": profitable,
+            "verdict": (
+                "GRADUATED TO LIVE: Blind 6-month one-shot holdout is profitable within drawdown limits. Ready for code export."
+                if profitable
+                else "HOLD / REJECT: Blind 6-month one-shot holdout was not profitable or exceeded max drawdown."
+            ),
+        }
+
+    # --- Full 12-Feature Portfolio Lab (StratGenV3 Desktop Parity) ---
+
+    def _tool_get_portfolio_summary(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.portfolio.get_summary(principal_account_size=self.settings.principal_account_size)
+
+    def _tool_manage_portfolio(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        action = args["action"]
+        if action == "summary":
+            return self.portfolio.get_summary(self.settings.principal_account_size)
+        if action == "add":
+            source = self.last_walkforward or self.last_backtest
+            if not source:
+                return {"status": "error", "error": "No completed backtest or walk-forward run to add to portfolio."}
+            metrics = source.get("oos_metrics") or source.get("metrics")
+            trades = source.get("oos_trades") or source.get("trades", [])
+            name = args.get("strategy_name") or f"{source['symbol']}_Strat_{len(self.portfolio.strategies) + 1}"
+            entry = self.portfolio.add_strategy(
+                name=name,
+                symbol=source["symbol"],
+                timeframe=source.get("timeframe", self.settings.active_timeframe),
+                rules=source.get("rules", {}),
+                metrics=metrics,
+                trades=trades,
+                params=source.get("locked_final_params") or source.get("params", {}),
+                start_date=source.get("wfo_start_date") or source.get("start_date", ""),
+                end_date=source.get("wfo_end_date") or source.get("end_date", ""),
+                added_on=args.get("added_on"),
+            )
+            return {"status": "success", "added": entry["strategy_name"], "id": entry["id"], "side": entry["side"]}
+        if action == "remove":
+            return self.portfolio.remove_strategy(args.get("strategy_id") or args.get("strategy_name", ""))
+        if action == "rename":
+            return self.portfolio.rename_strategy(
+                identifier=args.get("strategy_id") or args.get("strategy_name", ""),
+                new_name=args["new_name"],
+            )
+        if action == "clear":
+            return self.portfolio.clear()
+        if action == "save":
+            return self.portfolio.save(args.get("portfolio_file"))
+        if action == "load":
+            return self.portfolio.load(args.get("portfolio_file"))
+        return {"status": "error", "error": f"Unsupported manage_portfolio action: {action}"}
+
+    def _tool_build_strategy_portfolio(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        symbols = args.get("symbols", ["ES", "NQ"])
+        long_expr = args.get("long_entry_expression", "ZSCORE(20) < -1.5")
+        long_exit = args.get("long_exit_expression", "ZSCORE(20) >= 0.0")
+        added = []
+        for sym in symbols:
+            self._tool_run_walkforward_analysis(
+                {
+                    "symbol": sym,
+                    "timeframe": args.get("timeframe", "Daily"),
+                    "long_entry_expression": long_expr,
+                    "long_exit_expression": long_exit,
+                    "windows": args.get("windows", 4),
+                    "reserve_blind_holdout_months": args.get("reserve_blind_holdout_months", 6),
+                }
+            )
+            if args.get("add_to_portfolio", True):
+                res = self._tool_manage_portfolio({"action": "add", "strategy_name": f"{sym}_WFO_Portfolio"})
+                added.append(res)
+        return {"status": "success", "added_strategies": added, "portfolio": self.portfolio.get_summary(self.settings.principal_account_size)}
+
+    def _tool_check_portfolio_incubation(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.portfolio.check_incubation(
+            data_registry=self.data,
+            settings=self.settings,
+            as_of_date=args.get("as_of_date"),
+        )
+
+    def _tool_get_portfolio_equity_curve(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.portfolio.get_equity_curve(
+            principal_account_size=float(args.get("starting_equity", self.settings.principal_account_size)),
+            export_html=bool(args.get("export_html", True)),
+        )
+
+    def _tool_run_correlation_analysis(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.portfolio.run_correlation(
+            strategy_names=args.get("strategy_names"),
+            metric=args.get("metric", "DailyPnL"),
+        )
+
+    def _tool_combine_portfolio_long_short(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.portfolio.combine_long_short(
+            long_identifier=args["long_strategy"],
+            short_identifier=args["short_strategy"],
+            combined_name=args.get("combined_name"),
+            principal_account_size=self.settings.principal_account_size,
+        )
+
+    def _tool_get_parameter_heatmap(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        target_name = args.get("strategy_name")
+        if target_name:
+            strat = self.portfolio.find_strategy(target_name)
+            if not strat:
+                return {"status": "error", "error": f"Strategy '{target_name}' not found in portfolio."}
+            symbol = strat["symbol"]
+            rules = strat["rules"]
+            tf = strat.get("timeframe", "Daily")
+        else:
+            source = self.last_walkforward or self.last_backtest
+            if not source:
+                return {"status": "error", "error": "No active strategy available for parameter heatmap."}
+            symbol = source["symbol"]
+            rules = source["rules"]
+            tf = source.get("timeframe", "Daily")
+
+        df = self.data.load_bars(symbol=symbol, timeframe=tf)
+        return compute_parameter_heatmap(
+            df=df,
+            symbol=symbol,
+            rules=rules,
+            settings=self.settings,
+            param_x=args.get("parameter_x", "stop_loss_pct"),
+            param_y=args.get("parameter_y", "profit_target_pct"),
+            x_values=args.get("x_values"),
+            y_values=args.get("y_values"),
+            metric=args.get("metric", "Ret/DD"),
+        )
+
+    def _tool_export_trades(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        fmt = args.get("format", "csv").lower()
+        target_name = args.get("strategy_name")
+        if target_name:
+            strat = self.portfolio.find_strategy(target_name)
+            trades = strat.get("trades", []) if strat else []
+        elif self.last_walkforward:
+            trades = self.last_walkforward["oos_trades"]
+        elif self.last_backtest:
+            trades = self.last_backtest["trades"]
+        else:
+            trades = self.portfolio.get_all_trades()
+
+        if not trades:
+            return {"status": "error", "error": "No trades available to export."}
+
+        out_dir = self.workspace_dir / "exports"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dest = Path(args["destination_path"]) if args.get("destination_path") else (out_dir / f"stratgen_trades.{fmt}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+
+        if fmt == "json":
+            dest.write_text(json.dumps(trades, indent=2), encoding="utf-8")
+        else:
+            with dest.open("w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(trades[0].keys()))
+                writer.writeheader()
+                writer.writerows(trades)
+        return {"status": "success", "format": fmt, "trades_exported": len(trades), "path": str(dest)}
+
+    # --- Multi-Platform Code Export ---
+
+    def _resolve_export_context(self, args: Dict[str, Any]):
+        name = args.get("strategy_name")
+        if name:
+            strat = self.portfolio.find_strategy(name)
+            if strat:
+                return strat["strategy_name"], strat["symbol"], strat["rules"]
+        source = self.last_walkforward or self.last_backtest
+        if source:
+            return (name or f"{source['symbol']}_StratGen"), args.get("symbol", source["symbol"]), source["rules"]
+        return (name or "StratGenStrategy"), args.get("symbol", self.settings.active_symbol), {
+            "long_entry": args.get("long_entry_expression"),
+            "short_entry": args.get("short_entry_expression"),
+            "long_exit": args.get("long_exit_expression"),
+            "short_exit": args.get("short_exit_expression"),
+        }
+
+    def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name, sym, rules = self._resolve_export_context(args)
+        return generate_ninjatrader8_code(name, sym, rules, self.settings)
+
+    def _tool_generate_tradestation_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name, sym, rules = self._resolve_export_context(args)
+        return generate_tradestation_code(name, sym, rules, self.settings)
+
+    def _tool_generate_python_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name, sym, rules = self._resolve_export_context(args)
+        return generate_python_code(name, sym, rules, self.settings)
+
+    # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---
+
+    def _tool_cloud_workspace(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "status": "upgrade_required",
+            "mode": "local_free",
+            "message": (
+                "Persistent multi-portfolio cloud storage & the Tensor v2 C# SIMD engine are part of StratGen Cloud Pro. "
+                "Local Free mode stores your active portfolio in `.stratgen_workspace/portfolios/`. "
+                "Upgrade and run `stratgen-skill login --api-key YOUR_KEY` to save unlimited portfolios, backtests, "
+                "walk-forwards, Monte Carlos, and correlations in the cloud."
+            ),
+            "upgrade_url": "https://stratgen.ai/cloud-pro",
+        }
