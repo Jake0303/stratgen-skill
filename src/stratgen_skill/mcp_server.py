@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, Any, List, Optional
 
 from stratgen_skill import __version__
+from stratgen_skill.engine.data import FREE_DATA_SOURCES_GUIDE
 from stratgen_skill.engine.indicators import SIGNAL_CATALOG
 from stratgen_skill.router import StratGenRouter
 
@@ -47,6 +48,51 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                 "timeframe": {"type": "string", "default": "Daily"},
             },
             "required": ["csv_path", "symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "fetch_yahoo_data",
+        "description": "Pillar 1 (Free Data): Fetch real historical Daily or 1h OHLCV bars from Yahoo Finance (auto-maps NQ->NQ=F, ES->ES=F, CL->CL=F, GC->GC=F, BTCUSD->BTC-USD, or any ticker like SPY, QQQ, AAPL).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "timeframe": {"type": "string", "enum": ["Daily", "1h"], "default": "Daily"},
+                "start_date": {"type": "string", "default": "2015-01-01"},
+                "end_date": {"type": "string"},
+                "yahoo_ticker": {"type": "string"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "fetch_stooq_data",
+        "description": "Pillar 1 (Free Data): Fetch free multi-decade Daily OHLCV bars from Stooq.com (e.g., SPY, QQQ, ^spx, ^ndx, xauusd) with zero API key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "stooq_ticker": {"type": "string"},
+                "start_date": {"type": "string"},
+                "end_date": {"type": "string"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "fetch_binance_crypto_data",
+        "description": "Pillar 1 (Free Data): Fetch real historical Crypto OHLCV bars (1m, 5m, 15m, 30m, 1h, 4h, Daily) from Binance public Vision API with zero API key.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "default": "BTCUSD"},
+                "binance_pair": {"type": "string"},
+                "timeframe": {"type": "string", "enum": ["1m", "5m", "15m", "30m", "1h", "4h", "Daily"], "default": "Daily"},
+                "limit": {"type": "integer", "default": 1000},
+            },
         },
     },
     {
@@ -475,6 +521,7 @@ class StratGenMcpServer:
                         {"uri": "stratgen://catalog/signals", "name": "StratGen Native Signal Catalog", "mimeType": "application/json"},
                         {"uri": "stratgen://settings/global", "name": "StratGen Global Rules & Pillar Thresholds", "mimeType": "application/json"},
                         {"uri": "stratgen://data/symbols", "name": "StratGen Available Data Symbols", "mimeType": "application/json"},
+                        {"uri": "stratgen://data/sources", "name": "StratGen Free Historical Data Sources & Cloud Pro Guide", "mimeType": "application/json"},
                     ]
                 },
             }
@@ -487,6 +534,8 @@ class StratGenMcpServer:
                 text = json.dumps(self.router.settings.to_dict(), indent=2)
             elif uri == "stratgen://data/symbols":
                 text = json.dumps(self.router.data.list_symbols(), indent=2)
+            elif uri == "stratgen://data/sources":
+                text = json.dumps(FREE_DATA_SOURCES_GUIDE, indent=2)
             else:
                 return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": f"Unknown resource URI: {uri}"}}
             return {

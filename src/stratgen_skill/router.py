@@ -143,6 +143,31 @@ class StratGenRouter:
             timeframe=args.get("timeframe", "Daily"),
         )
 
+    def _tool_fetch_yahoo_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_yahoo_data(
+            symbol=args["symbol"],
+            timeframe=args.get("timeframe", "Daily"),
+            start_date=args.get("start_date", "2015-01-01"),
+            end_date=args.get("end_date"),
+            yahoo_ticker=args.get("yahoo_ticker"),
+        )
+
+    def _tool_fetch_stooq_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_stooq_data(
+            symbol=args["symbol"],
+            stooq_ticker=args.get("stooq_ticker"),
+            start_date=args.get("start_date"),
+            end_date=args.get("end_date"),
+        )
+
+    def _tool_fetch_binance_crypto_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_binance_crypto_data(
+            symbol=args.get("symbol", "BTCUSD"),
+            binance_pair=args.get("binance_pair"),
+            timeframe=args.get("timeframe", "Daily"),
+            limit=int(args.get("limit", 1000)),
+        )
+
     def _tool_set_active_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
         self.settings.active_entry_signals = list(args.get("entry_signals", []))
         self.settings.active_exit_signals = list(args.get("exit_signals", []))

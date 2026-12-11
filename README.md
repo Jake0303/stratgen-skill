@@ -76,6 +76,20 @@ Once a strategy passes Pillars 1–5 (or is combined in the Portfolio Lab via `c
 
 ---
 
+## Free Historical Data Sources vs. StratGen Cloud Pro
+
+Free users can pull real historical bars on demand (zero API keys required) or import their own CSVs, while **StratGen Cloud Pro** provides clean, continuous, back-adjusted multi-year intraday & daily institutional futures/equities datasets inside your Tensor v2 workers:
+
+| Source / Tool | Assets Covered | Timeframes | Setup |
+|---|---|---|---|
+| **`fetch_yahoo_data`** | Futures proxies (`NQ=F`, `ES=F`, `CL=F`, `GC=F`), Equities/ETFs (`SPY`, `QQQ`, `AAPL`), Crypto (`BTC-USD`) | Daily (10–20+ yrs), `1h` (up to 730 days) | Zero API key (uses `yfinance` if installed, else built-in HTTP fallback) |
+| **`fetch_stooq_data`** | Multi-decade US Equities, ETFs & Indices (`spy.us`, `qqq.us`, `^spx`, `^ndx`, `xauusd`) | Daily (10–30+ yrs) | Zero API key, stdlib HTTP |
+| **`fetch_binance_crypto_data`** | Spot Crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, etc.) | `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `Daily` | Zero API key (Binance public Vision API) |
+| **`import_csv_data`** | Any symbol (NinjaTrader, TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
+| **StratGen Cloud Pro** | **Clean, continuous, back-adjusted multi-year intraday & daily CME Futures & Equities** | `1m`, `5m`, `15m`, `1h`, `Daily` | `stratgen-skill login` (Tensor v2 + Cloud Persistence) |
+
+---
+
 ## Free Open-Source vs. StratGen Cloud Pro
 
 | Feature | Free (Local Python Engine) | StratGen Cloud Pro |

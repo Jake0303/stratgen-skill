@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -10,6 +13,61 @@ import numpy as np
 import pandas as pd
 
 from stratgen_skill.config import get_instrument_spec
+
+
+YAHOO_SYMBOL_ALIASES: Dict[str, str] = {
+    "ES": "ES=F",
+    "MES": "ES=F",
+    "NQ": "NQ=F",
+    "MNQ": "NQ=F",
+    "YM": "YM=F",
+    "RTY": "RTY=F",
+    "CL": "CL=F",
+    "GC": "GC=F",
+    "SI": "SI=F",
+    "NG": "NG=F",
+    "ZB": "ZB=F",
+    "ZN": "ZN=F",
+    "BTCUSD": "BTC-USD",
+    "ETHUSD": "ETH-USD",
+    "SOLUSD": "SOL-USD",
+}
+
+FREE_DATA_SOURCES_GUIDE: Dict[str, Any] = {
+    "free_local_sources": [
+        {
+            "tool": "import_csv_data",
+            "assets": "Any (user-provided OHLCV CSV from NinjaTrader, TradeStation, TradingView, IBKR, Databento)",
+            "timeframes": "Any (1m, 5m, 15m, 1h, Daily, etc.)",
+            "api_key_required": False,
+        },
+        {
+            "tool": "fetch_yahoo_data",
+            "assets": "Futures proxies (NQ=F, ES=F, CL=F, GC=F), Equities/ETFs (SPY, QQQ, AAPL), Crypto (BTC-USD), FX",
+            "timeframes": "Daily (10-20+ yrs), 1h (up to 730 days)",
+            "api_key_required": False,
+            "symbol_aliases": YAHOO_SYMBOL_ALIASES,
+        },
+        {
+            "tool": "fetch_stooq_data",
+            "assets": "Multi-decade Daily US Equities, ETFs & Global Indices (spy.us, qqq.us, ^spx, ^ndx, xauusd)",
+            "timeframes": "Daily (10-30+ yrs)",
+            "api_key_required": False,
+        },
+        {
+            "tool": "fetch_binance_crypto_data",
+            "assets": "Spot Crypto pairs (BTCUSDT, ETHUSDT, SOLUSDT, etc.) via public Binance Vision API",
+            "timeframes": "1m, 5m, 15m, 30m, 1h, 4h, Daily",
+            "api_key_required": False,
+        },
+    ],
+    "cloud_pro_moat": {
+        "name": "StratGen Cloud Pro (Tensor v2 + Institutional Data)",
+        "assets": "Clean, continuous, back-adjusted multi-year intraday & daily CME Futures (NQ, ES, YM, RTY, CL, GC, SI) & Equities",
+        "persistence": "Save unlimited portfolios, backtests, walk-forwards, Monte Carlos, and correlations across devices",
+        "upgrade_url": "https://stratgen.ai/cloud-pro",
+    },
+}
 
 
 def generate_synthetic_ohlcv(
@@ -229,3 +287,197 @@ class DataRegistry:
                     }
                 )
         return results
+
+    def _store_dataframe(
+        self,
+        df: pd.DataFrame,
+        symbol: str,
+        timeframe: str,
+        source_name: str,
+        remote_ticker: str,
+    ) -> Dict[str, Any]:
+        clean = df[["Date", "Open", "High", "Low", "Close", "Volume"]].copy()
+        clean["Date"] = pd.to_datetime(clean["Date"]).dt.tz_localize(None)
+        clean = clean.sort_values("Date").drop_duplicates(subset=["Date"]).dropna(subset=["Open", "High", "Low", "Close"]).reset_index(drop=True)
+        if clean.empty:
+            raise ValueError(f"No valid OHLCV bars returned for {remote_ticker} from {source_name}.")
+
+        sym = symbol.strip().upper()
+        out_file = self.data_dir / f"{sym}_{timeframe}.csv"
+        clean.to_csv(out_file, index=False)
+        clean.attrs["synthetic"] = False
+        clean.attrs["symbol"] = sym
+        clean.attrs["timeframe"] = timeframe
+        self._cache[f"{sym}_{timeframe}"] = clean
+
+        return {
+            "status": "success",
+            "source": source_name,
+            "symbol": sym,
+            "remote_ticker": remote_ticker,
+            "timeframe": timeframe,
+            "bars": len(clean),
+            "start_date": clean["Date"].iloc[0].strftime("%Y-%m-%d"),
+            "end_date": clean["Date"].iloc[-1].strftime("%Y-%m-%d"),
+            "synthetic": False,
+            "stored_path": str(out_file),
+        }
+
+    def fetch_yahoo_data(
+        self,
+        symbol: str,
+        timeframe: str = "Daily",
+        start_date: str = "2015-01-01",
+        end_date: Optional[str] = None,
+        yahoo_ticker: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fetch real historical Daily or Hourly OHLCV bars from Yahoo Finance (uses yfinance if installed, else stdlib HTTP)."""
+        sym = symbol.strip().upper()
+        ticker = (yahoo_ticker or YAHOO_SYMBOL_ALIASES.get(sym, sym)).strip()
+        tf_lower = timeframe.strip().lower()
+        interval = "1h" if tf_lower in ("1h", "60m", "hourly") else "1d"
+        tf_norm = "1h" if interval == "1h" else "Daily"
+
+        # Prefer yfinance if installed
+        try:
+            import yfinance as yf  # type: ignore
+
+            raw = yf.download(
+                ticker,
+                start=start_date,
+                end=end_date,
+                interval=interval,
+                auto_adjust=False,
+                progress=False,
+            )
+            if raw is not None and not raw.empty:
+                if isinstance(raw.columns, pd.MultiIndex):
+                    raw.columns = [c[0] for c in raw.columns]
+                raw = raw.reset_index()
+                date_col = "Datetime" if "Datetime" in raw.columns else "Date"
+                raw = raw.rename(columns={date_col: "Date"})
+                if "Volume" not in raw.columns:
+                    raw["Volume"] = 0.0
+                return self._store_dataframe(raw, sym, tf_norm, "yahoo_finance", ticker)
+        except ImportError:
+            pass
+
+        # Zero-dependency stdlib fallback: Yahoo Finance v8 chart JSON API
+        p1 = int(pd.Timestamp(start_date).timestamp())
+        p2 = int(pd.Timestamp(end_date).timestamp()) if end_date else int(pd.Timestamp.now().timestamp())
+        q_ticker = urllib.parse.quote(ticker, safe="")
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{q_ticker}?period1={p1}&period2={p2}&interval={interval}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 StratGenSkill/0.3"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+
+        results = payload.get("chart", {}).get("result") or []
+        if not results:
+            raise ValueError(f"Yahoo Finance returned no data for '{ticker}'.")
+        res0 = results[0]
+        timestamps = res0.get("timestamp") or []
+        quote = (res0.get("indicators", {}).get("quote") or [{}])[0]
+        df = pd.DataFrame(
+            {
+                "Date": pd.to_datetime(timestamps, unit="s"),
+                "Open": quote.get("open", []),
+                "High": quote.get("high", []),
+                "Low": quote.get("low", []),
+                "Close": quote.get("close", []),
+                "Volume": quote.get("volume", [0.0] * len(timestamps)),
+            }
+        )
+        return self._store_dataframe(df, sym, tf_norm, "yahoo_finance", ticker)
+
+    def fetch_stooq_data(
+        self,
+        symbol: str,
+        stooq_ticker: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fetch free multi-decade Daily OHLCV bars from Stooq.com (zero API key, stdlib HTTP)."""
+        sym = symbol.strip().upper()
+        if stooq_ticker:
+            ticker = stooq_ticker.strip().lower()
+        elif sym in ("SPY", "QQQ", "IWM", "DIA", "GLD", "TLT", "AAPL", "MSFT", "NVDA", "TSLA"):
+            ticker = f"{sym.lower()}.us"
+        elif sym == "SPX":
+            ticker = "^spx"
+        elif sym == "NDX":
+            ticker = "^ndx"
+        else:
+            ticker = sym.lower()
+
+        url = f"https://stooq.com/q/d/l/?s={urllib.parse.quote(ticker)}&i=d"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 StratGenSkill/0.3"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            df = pd.read_csv(resp)
+
+        if "Date" not in df.columns or df.empty:
+            raise ValueError(f"Stooq returned no Daily data for '{ticker}'. Try suffix '.us' for US equities (e.g. 'spy.us').")
+        if "Volume" not in df.columns:
+            df["Volume"] = 0.0
+        df["Date"] = pd.to_datetime(df["Date"])
+        if start_date:
+            df = df[df["Date"] >= pd.Timestamp(start_date)]
+        if end_date:
+            df = df[df["Date"] <= pd.Timestamp(end_date)]
+        return self._store_dataframe(df, sym, "Daily", "stooq", ticker)
+
+    def fetch_binance_crypto_data(
+        self,
+        symbol: str = "BTCUSD",
+        binance_pair: Optional[str] = None,
+        timeframe: str = "Daily",
+        limit: int = 1000,
+    ) -> Dict[str, Any]:
+        """Fetch free historical crypto OHLCV bars from Binance public Vision API (works globally, zero API key)."""
+        sym = symbol.strip().upper()
+        if binance_pair:
+            pair = binance_pair.strip().upper()
+        elif sym.endswith("USDT"):
+            pair = sym
+        elif sym.endswith("USD"):
+            pair = sym + "T"
+        else:
+            pair = sym + "USDT"
+
+        tf_map = {
+            "1m": "1m",
+            "5m": "5m",
+            "15m": "15m",
+            "30m": "30m",
+            "1h": "1h",
+            "60m": "1h",
+            "4h": "4h",
+            "daily": "1d",
+            "1d": "1d",
+            "1440m": "1d",
+        }
+        interval = tf_map.get(timeframe.strip().lower(), "1d")
+        tf_norm = "Daily" if interval == "1d" else interval
+        lim = max(100, min(1000, int(limit)))
+
+        url = f"https://data-api.binance.vision/api/v3/klines?symbol={urllib.parse.quote(pair)}&interval={interval}&limit={lim}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 StratGenSkill/0.3"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            rows = json.loads(resp.read().decode("utf-8"))
+
+        if not rows:
+            raise ValueError(f"Binance returned no klines for '{pair}' ({interval}).")
+
+        df = pd.DataFrame(
+            [
+                {
+                    "Date": pd.to_datetime(r[0], unit="ms"),
+                    "Open": float(r[1]),
+                    "High": float(r[2]),
+                    "Low": float(r[3]),
+                    "Close": float(r[4]),
+                    "Volume": float(r[5]),
+                }
+                for r in rows
+            ]
+        )
+        return self._store_dataframe(df, sym, tf_norm, "binance_vision", pair)
