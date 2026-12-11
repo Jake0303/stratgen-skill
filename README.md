@@ -9,7 +9,7 @@
 Run institutional-grade strategy research with **zero Desktop install**:
 - **5 Chronological Pillars** enforced as strict pass/fail gates (Idea Generation → 1–2 Yr Backtest → 6–8 Yr Walk-Forward → 1,000-Sim OOS Monte Carlo → 6-Month Incubation / Blind 6-Month One-Shot Holdout).
 - **Global Realism Defaults** baked into every run: **2 ticks slippage**, **\$4.00 round-trip commission**, and **exit on bar close** for Profit Target, Stop Loss, Trailing Stop, and signal exits.
-- **Full Portfolio Lab** parity: Multi-strategy portfolios, Incubation PnL check, Portfolio Monte Carlo, Combined Equity Curves, Correlation Matrix, Parameter Heatmaps, Combine Long+Short, and **NinjaTrader 8 / TradeStation / Python** code export.
+- **Full Portfolio Lab** parity: Multi-strategy portfolios, Incubation PnL check, Portfolio Monte Carlo, Combined Equity Curves, Correlation Matrix, Parameter Heatmaps, Combine Long+Short, and zero-placeholder live-ready code export for **NinjaTrader 8 C#**, **QuantConnect Python**, **TradeStation EasyLanguage**, and **MultiCharts PowerLanguage**.
 - **Fast Free Python Engine + Optional Pro Cloud (Tensor v2):** Run locally for free in vectorized Python/NumPy, or connect to **StratGen Cloud Pro** for the ultra-fast C# SIMD **Tensor v2 engine** and persistent cloud storage for multiple portfolios, backtests, walk-forwards, Monte Carlos, and correlations.
 
 ---
@@ -59,7 +59,20 @@ For ChatGPT Actions / Custom GPTs, import [`openai/openapi.yaml`](openai/openapi
 | **4. Monte Carlo** | **1,000 simulations** on WFO OOS trades only | Median `Ret/DD > 2.0` (or custom goal) |
 | **5. Incubation / Blind Holdout** | **6 months** live sim OR **one-shot blind 6-month holdout** | Profitable holdout / sim parity → Live trading |
 
-**Global Defaults:** `2 ticks` slippage · `\$4.00` round-trip commission · **Exit on bar close** (PT, SL, Trail, Signals).
+**Global Defaults:** `2 ticks` slippage · `$4.00` round-trip commission · **Exit on bar close** (PT, SL, Trail, Signals).
+
+---
+
+## Live-Ready 4-Platform Code Export (Backtest & Walk-Forward)
+
+Once a strategy passes Pillars 1–5 (or is combined in the Portfolio Lab via `combine_portfolio_long_short`), StratGen's **AST-to-Platform Transpiler** generates zero-placeholder, tested strategy code ready to deploy live in either **`backtest`** or **`walkforward`** mode (embedding Pillar 3 OOS date-windowed parameter schedules automatically):
+
+| Platform | Language / Format | MCP Tool | Key Live-Execution Parity Features |
+|---|---|---|---|
+| **NinjaTrader 8** | C# NinjaScript (`.cs`) | `generate_ninjatrader_code` | `Calculate.OnBarClose`, `Slippage = 2`, `IncludeCommission = true`, transpiled native indicators (`SMA`, `EMA`, `ZLEMA`, `RSI`, `MACD`, `Bollinger`, `StdDev` Z-Score, `ATR`, `Donchian`), bar-close PT/SL/Trail, and `ResolveWalkForwardParams(...)` OOS schedule |
+| **QuantConnect LEAN** | Python `QCAlgorithm` (`.py`) | `generate_python_code` | Full `QCAlgorithm` class (syntax-verified via Python AST), custom 2-tick slippage & `$4` RT fee model, rolling indicator engine, bar-close `OnData` exits, and `self.wf_schedule` |
+| **TradeStation** | EasyLanguage (`.els`) | `generate_tradestation_code` | Native EasyLanguage indicators (`Average`, `XAverage`, `RSI`, `BollingerBand`, `Highest`/`Lowest`, `StdDev` Z-Score), bar-close exits, and native `Date >= YYYMMDD` Walk-Forward schedule |
+| **MultiCharts** | PowerLanguage (`.pla`) | `generate_multicharts_code` | Enforces `[IntrabarOrderGeneration = false];`, transpiled PowerLanguage indicators, bar-close exits, and Walk-Forward `Date` schedule |
 
 ---
 
