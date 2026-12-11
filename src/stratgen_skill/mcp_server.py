@@ -326,28 +326,53 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "profile": "portfolio",
         "name": "generate_ninjatrader_code",
-        "description": "Pillar 5: Generate NinjaTrader 8 C# strategy code with Calculate.OnBarClose and Global Rules.",
+        "description": "Pillar 5: Generate zero-placeholder NinjaTrader 8 C# Backtest or Walk-Forward strategy code (Calculate.OnBarClose + AST-transpiled indicators + WFO window schedule).",
         "inputSchema": {
             "type": "object",
-            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+            "properties": {
+                "strategy_name": {"type": "string"},
+                "symbol": {"type": "string"},
+                "mode": {"type": "string", "enum": ["auto", "backtest", "walkforward"], "default": "auto"},
+            },
         },
     },
     {
         "profile": "portfolio",
         "name": "generate_tradestation_code",
-        "description": "Pillar 5: Generate TradeStation EasyLanguage strategy code.",
+        "description": "Pillar 5: Generate zero-placeholder TradeStation EasyLanguage Backtest or Walk-Forward strategy code.",
         "inputSchema": {
             "type": "object",
-            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+            "properties": {
+                "strategy_name": {"type": "string"},
+                "symbol": {"type": "string"},
+                "mode": {"type": "string", "enum": ["auto", "backtest", "walkforward"], "default": "auto"},
+            },
+        },
+    },
+    {
+        "profile": "portfolio",
+        "name": "generate_multicharts_code",
+        "description": "Pillar 5: Generate zero-placeholder MultiCharts PowerLanguage Backtest or Walk-Forward strategy code ([IntrabarOrderGeneration = false]).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "strategy_name": {"type": "string"},
+                "symbol": {"type": "string"},
+                "mode": {"type": "string", "enum": ["auto", "backtest", "walkforward"], "default": "auto"},
+            },
         },
     },
     {
         "profile": "portfolio",
         "name": "generate_python_code",
-        "description": "Pillar 5: Generate standalone Python strategy code.",
+        "description": "Pillar 5: Generate zero-placeholder QuantConnect LEAN Python QCAlgorithm Backtest or Walk-Forward strategy code.",
         "inputSchema": {
             "type": "object",
-            "properties": {"strategy_name": {"type": "string"}, "symbol": {"type": "string"}},
+            "properties": {
+                "strategy_name": {"type": "string"},
+                "symbol": {"type": "string"},
+                "mode": {"type": "string", "enum": ["auto", "backtest", "walkforward"], "default": "auto"},
+            },
         },
     },
     {

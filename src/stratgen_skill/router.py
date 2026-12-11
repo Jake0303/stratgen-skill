@@ -15,6 +15,7 @@ from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
 from stratgen_skill.config import StratGenSettings
 from stratgen_skill.engine.backtester import run_bar_close_backtest
 from stratgen_skill.engine.codegen import (
+    generate_multicharts_code,
     generate_ninjatrader8_code,
     generate_python_code,
     generate_tradestation_code,
@@ -609,31 +610,55 @@ class StratGenRouter:
 
     def _resolve_export_context(self, args: Dict[str, Any]):
         name = args.get("strategy_name")
+        mode = args.get("mode", "auto")
+        wfo_windows = args.get("wfo_windows")
+        if wfo_windows is None and self.last_walkforward and mode in ("auto", "walkforward"):
+            wfo_windows = self.last_walkforward.get("windows")
+        resolved_mode = "walkforward" if (mode == "walkforward" or (mode == "auto" and wfo_windows)) else "backtest"
+        if resolved_mode == "backtest":
+            wfo_windows = None
+
         if name:
             strat = self.portfolio.find_strategy(name)
             if strat:
-                return strat["strategy_name"], strat["symbol"], strat["rules"]
+                return strat["strategy_name"], strat["symbol"], strat["rules"], resolved_mode, wfo_windows
         source = self.last_walkforward or self.last_backtest
         if source:
-            return (name or f"{source['symbol']}_StratGen"), args.get("symbol", source["symbol"]), source["rules"]
-        return (name or "StratGenStrategy"), args.get("symbol", self.settings.active_symbol), {
-            "long_entry": args.get("long_entry_expression"),
-            "short_entry": args.get("short_entry_expression"),
-            "long_exit": args.get("long_exit_expression"),
-            "short_exit": args.get("short_exit_expression"),
-        }
+            return (
+                name or f"{source['symbol']}_StratGen",
+                args.get("symbol", source["symbol"]),
+                source["rules"],
+                resolved_mode,
+                wfo_windows,
+            )
+        return (
+            name or "StratGenStrategy",
+            args.get("symbol", self.settings.active_symbol),
+            {
+                "long_entry": args.get("long_entry_expression"),
+                "short_entry": args.get("short_entry_expression"),
+                "long_exit": args.get("long_exit_expression"),
+                "short_exit": args.get("short_exit_expression"),
+            },
+            resolved_mode,
+            wfo_windows,
+        )
 
     def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules = self._resolve_export_context(args)
-        return generate_ninjatrader8_code(name, sym, rules, self.settings)
+        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_ninjatrader8_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
 
     def _tool_generate_tradestation_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules = self._resolve_export_context(args)
-        return generate_tradestation_code(name, sym, rules, self.settings)
+        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_tradestation_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
+
+    def _tool_generate_multicharts_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_multicharts_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
 
     def _tool_generate_python_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules = self._resolve_export_context(args)
-        return generate_python_code(name, sym, rules, self.settings)
+        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_python_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
 
     # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---
 

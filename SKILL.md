@@ -55,7 +55,7 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 
 ### Pillar 5 — Incubation or Blind 6-Month Holdout → Live Deployment
 Offer the user the two graduation paths:
-- **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code (`generate_ninjatrader_code`, `generate_tradestation_code`, or `generate_python_code`), and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).
+- **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code (`generate_ninjatrader_code`, `generate_python_code` for QuantConnect LEAN, `generate_tradestation_code`, or `generate_multicharts_code` — all supporting `mode="backtest"` or `mode="walkforward"`), and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).
 - **Path B (6-Month Blind One-Shot Holdout Shortcut):** Run `run_blind_holdout_backtest` **exactly once** on the reserved final 6 months excluded from Pillar 3 using the locked WFO winning parameters (zero re-optimization). If profitable and within drawdown limits, export code and graduate to live trading.
 
 ---
@@ -65,7 +65,7 @@ Offer the user the two graduation paths:
 Whenever the user asks to manage, analyze, or combine strategies into a portfolio, use these tools:
 - **Portfolio CRUD:** `get_portfolio_summary`, `build_strategy_portfolio`, `manage_portfolio` (`summary`, `add`, `remove`, `rename`, `clear`, `save`, `load`).
 - **Portfolio Analytics:** `get_portfolio_equity_curve`, `run_correlation_analysis` (`DailyPnL` / `EquityCurve`), `run_monte_carlo_analysis(scope="portfolio")`, `get_parameter_heatmap`, `check_portfolio_incubation`.
-- **Strategy Synthesis & Export:** `combine_portfolio_long_short` (merges separate Long + Short portfolio strategies into one unified L+S strategy), `generate_ninjatrader_code`, `generate_tradestation_code`, `generate_python_code`, `export_trades`.
+- **Strategy Synthesis & Export:** `combine_portfolio_long_short` (merges separate Long + Short portfolio strategies into one unified L+S strategy), `generate_ninjatrader_code`, `generate_python_code` (QuantConnect LEAN `QCAlgorithm`), `generate_tradestation_code`, `generate_multicharts_code`, `export_trades`.
 
 ---
 

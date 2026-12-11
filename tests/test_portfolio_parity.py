@@ -78,13 +78,15 @@ def test_all_twelve_desktop_portfolio_operations(tmp_path: Path):
     assert hm["status"] == "success"
     assert hm["best_cell"] is not None
 
-    # 10. Multi-platform Code Export (NT8, TradeStation, Python)
+    # 10. Multi-platform Code Export (NT8, TradeStation, MultiCharts, QuantConnect Python)
     nt8 = router.dispatch("generate_ninjatrader_code", {"strategy_name": "ES_Combined_LS"})
     ts = router.dispatch("generate_tradestation_code", {"strategy_name": "ES_Combined_LS"})
+    mc = router.dispatch("generate_multicharts_code", {"strategy_name": "ES_Combined_LS"})
     py = router.dispatch("generate_python_code", {"strategy_name": "ES_Combined_LS"})
     assert nt8["status"] == "success" and "Calculate.OnBarClose" in nt8["code"]
     assert ts["status"] == "success" and "MarketPosition" in ts["code"]
-    assert py["status"] == "success" and "exit_on_bar_close=True" in py["code"]
+    assert mc["status"] == "success" and "[IntrabarOrderGeneration = false];" in mc["code"]
+    assert py["status"] == "success" and "class ES_Combined_LS(QCAlgorithm):" in py["code"]
 
     # 11. Export Trades CSV
     exp = router.dispatch("export_trades", {"format": "csv", "strategy_name": "ES_Combined_LS"})
