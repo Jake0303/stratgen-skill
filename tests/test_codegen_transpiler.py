@@ -157,11 +157,11 @@ def test_keltner_crossover_calendar_wfo_and_auto_mirror_v060(tmp_path: Path):
     mirrored = mirror_rule_to_short("Open > KeltnerUpper(30, 2.5) && PrevOpen1 < KeltnerUpper(30, 2.5)")
     assert mirrored == "Open < KeltnerLower(30, 2.5) && PrevOpen1 > KeltnerLower(30, 2.5)"
 
-    # 2. Verify 4-platform transpilation of KeltnerUpper, PrevOpen1, and CrossAbove
+    # 2. Verify 4-platform transpilation of KeltnerUpper, PrevOpen1, and CrossAbove (NT8/Desktop KeltnerChannel parity)
     nt_cs = transpile_rule_for_platform("Open > KeltnerUpper(30, 2.5) && PrevOpen1 < KeltnerUpper(30, 2.5)", "ninjatrader")
-    assert "Open[0]" in nt_cs and "Open[1]" in nt_cs and "EMA(30)[0]" in nt_cs and "ATR(30)[0]" in nt_cs
+    assert "Open[0]" in nt_cs and "Open[1]" in nt_cs and "KeltnerChannel(2.5, 30).Upper[0]" in nt_cs
     el_cross = transpile_rule_for_platform("CrossAbove(Open, KeltnerUpper(30, 2.5))", "tradestation")
-    assert "crosses above" in el_cross and "XAverage(Close, 30)" in el_cross
+    assert "crosses above" in el_cross and "Average((High + Low + Close) / 3, 30)" in el_cross
 
     # 3. Verify calendar-day 365d IS / 365d OOS WFO from 2019-01-01 + auto_mirror_short=True
     router = StratGenRouter(workspace_dir=tmp_path, mode="local")

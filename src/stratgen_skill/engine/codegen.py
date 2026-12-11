@@ -156,10 +156,10 @@ class _RuleTranspiler:
             p = int(args[0]) if len(args) >= 1 else 20
             if key == "KELTNER_UPPER":
                 m = float(args[1]) if len(args) > 1 else 2.0
-                return f"(EMA({p})[0] + {m} * ATR({p})[0])"
+                return f"KeltnerChannel({m:g}, {p}).Upper[0]"
             if key == "KELTNER_LOWER":
                 m = float(args[1]) if len(args) > 1 else 2.0
-                return f"(EMA({p})[0] - {m} * ATR({p})[0])"
+                return f"KeltnerChannel({m:g}, {p}).Lower[0]"
             if key == "SMA":
                 return f"SMA({p})[0]"
             if key == "EMA":
@@ -211,10 +211,10 @@ class _RuleTranspiler:
         p = int(args[0]) if len(args) >= 1 else 20
         if key == "KELTNER_UPPER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return f"(XAverage(Close, {p}) + {m} * AvgTrueRange({p}))"
+            return f"(Average((High + Low + Close) / 3, {p}) + {m:g} * Average(High - Low, {p}))"
         if key == "KELTNER_LOWER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return f"(XAverage(Close, {p}) - {m} * AvgTrueRange({p}))"
+            return f"(Average((High + Low + Close) / 3, {p}) - {m:g} * Average(High - Low, {p}))"
         if key == "SMA":
             return f"Average(Close, {p})"
         if key == "EMA":
@@ -685,14 +685,17 @@ namespace NinjaTrader.NinjaScript.Strategies
 
     private int ResolveWindowIndex(DateTime barTime, DateTime[] starts, DateTime[] ends, int fallbackIdx)
     {{
-      int barYmd = barTime.Year * 10000 + barTime.Month * 100 + barTime.Day;
+      DateTime d = barTime.Date;
+      int barYmd = d.Year * 10000 + d.Month * 100 + d.Day;
       if (!UseWalkForwardSchedule || (OverrideAfterDate > 0 && barYmd >= OverrideAfterDate))
         return Math.Max(0, Math.Min(fallbackIdx, starts.Length - 1));
+      if (starts.Length == 0 || d < starts[0])
+        return -1;
       for (int i = 0; i < starts.Length; i++)
       {{
         bool inRange = wfBoundaryHalfOpen
-          ? (barTime >= starts[i] && barTime < ends[i])
-          : (barTime >= starts[i] && barTime <= ends[i]);
+          ? (d >= starts[i] && d < ends[i])
+          : (d >= starts[i] && d <= ends[i]);
         if (inRange) return i;
       }}
       return starts.Length - 1;
@@ -722,22 +725,40 @@ namespace NinjaTrader.NinjaScript.Strategies
         _lastCumProfit = curCum;
       }}
 
+      DateTime d = Time[0].Date;
+      int barYmd = d.Year * 10000 + d.Month * 100 + d.Day;
+      bool useLiveOverride = !UseWalkForwardSchedule || (OverrideAfterDate > 0 && barYmd >= OverrideAfterDate);
+
+      // Match StratGen walk-forward semantics by flattening at each window boundary.
+      bool windowFlattened = false;
+      if (!useLiveOverride && Position.MarketPosition == MarketPosition.Long && _activeLong >= 0 && (wfBoundaryHalfOpen ? d >= _endL[_activeLong] : d > _endL[_activeLong]))
+      {{
+        ExitLong("WF Window End", "SG_Long");
+        windowFlattened = true;
+      }}
+      if (!useLiveOverride && Position.MarketPosition == MarketPosition.Short && _activeShort >= 0 && (wfBoundaryHalfOpen ? d >= _endS[_activeShort] : d > _endS[_activeShort]))
+      {{
+        ExitShort("WF Window End", "SG_Short");
+        windowFlattened = true;
+      }}
+
       _activeLong = ResolveWindowIndex(Time[0], _startL, _endL, LongTemplateWindowIndex);
       _activeShort = ResolveWindowIndex(Time[0], _startS, _endS, ShortTemplateWindowIndex);
+      if (windowFlattened) return;
 
-      double actPtL = UseWalkForwardSchedule ? _ptL[_activeLong] : LongProfitTarget;
-      double actSlL = UseWalkForwardSchedule ? _slL[_activeLong] : LongStopLoss;
-      double actTrL = UseWalkForwardSchedule ? _trL[_activeLong] : LongTrailStop;
-      int actNbL = UseWalkForwardSchedule ? _nbL[_activeLong] : LongNBars;
-      double actMptL = UseWalkForwardSchedule && _mptL[_activeLong] > 0 ? _mptL[_activeLong] : LongMonthProfitTarget;
-      double actMslL = UseWalkForwardSchedule && _mslL[_activeLong] > 0 ? _mslL[_activeLong] : LongMonthStopLoss;
+      double actPtL = useLiveOverride ? LongProfitTarget : (_activeLong >= 0 ? _ptL[_activeLong] : 0.0);
+      double actSlL = useLiveOverride ? LongStopLoss : (_activeLong >= 0 ? _slL[_activeLong] : 0.0);
+      double actTrL = useLiveOverride ? LongTrailStop : (_activeLong >= 0 ? _trL[_activeLong] : 0.0);
+      int actNbL = useLiveOverride ? LongNBars : (_activeLong >= 0 ? _nbL[_activeLong] : 0);
+      double actMptL = !useLiveOverride && _activeLong >= 0 && _mptL[_activeLong] > 0 ? _mptL[_activeLong] : LongMonthProfitTarget;
+      double actMslL = !useLiveOverride && _activeLong >= 0 && _mslL[_activeLong] > 0 ? _mslL[_activeLong] : LongMonthStopLoss;
 
-      double actPtS = UseWalkForwardSchedule ? _ptS[_activeShort] : ShortProfitTarget;
-      double actSlS = UseWalkForwardSchedule ? _slS[_activeShort] : ShortStopLoss;
-      double actTrS = UseWalkForwardSchedule ? _trS[_activeShort] : ShortTrailStop;
-      int actNbS = UseWalkForwardSchedule ? _nbS[_activeShort] : ShortNBars;
-      double actMptS = UseWalkForwardSchedule && _mptS[_activeShort] > 0 ? _mptS[_activeShort] : ShortMonthProfitTarget;
-      double actMslS = UseWalkForwardSchedule && _mslS[_activeShort] > 0 ? _mslS[_activeShort] : ShortMonthStopLoss;
+      double actPtS = useLiveOverride ? ShortProfitTarget : (_activeShort >= 0 ? _ptS[_activeShort] : 0.0);
+      double actSlS = useLiveOverride ? ShortStopLoss : (_activeShort >= 0 ? _slS[_activeShort] : 0.0);
+      double actTrS = useLiveOverride ? ShortTrailStop : (_activeShort >= 0 ? _trS[_activeShort] : 0.0);
+      int actNbS = useLiveOverride ? ShortNBars : (_activeShort >= 0 ? _nbS[_activeShort] : 0);
+      double actMptS = !useLiveOverride && _activeShort >= 0 && _mptS[_activeShort] > 0 ? _mptS[_activeShort] : ShortMonthProfitTarget;
+      double actMslS = !useLiveOverride && _activeShort >= 0 && _mslS[_activeShort] > 0 ? _mslS[_activeShort] : ShortMonthStopLoss;
 
       if (actMptL > 0 && _periodRealizedLong >= actMptL) _periodLockedLong = true;
       if (actMslL > 0 && _periodRealizedLong <= -actMslL) _periodLockedLong = true;
@@ -787,15 +808,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         return;
       }}
 
+      bool canEnterLong = (useLiveOverride || (_activeLong >= 0 && d >= _oosStartDateL)) && !_periodLockedLong;
+      bool canEnterShort = (useLiveOverride || (_activeShort >= 0 && d >= _oosStartDateS)) && !_periodLockedShort;
+
       if (Position.MarketPosition == MarketPosition.Flat)
       {{
-        if (!_periodLockedLong && longEntrySignal)
+        if (canEnterLong && longEntrySignal)
         {{
           _peakFavPrice = Close[0];
           _entryBarIndex = CurrentBar;
           EnterLong(fixedPositionSize, "SG_Long");
         }}
-        else if (!_periodLockedShort && shortEntrySignal)
+        else if (canEnterShort && shortEntrySignal)
         {{
           _peakFavPrice = Close[0];
           _entryBarIndex = CurrentBar;
@@ -957,10 +981,12 @@ class {cls}(QCAlgorithm):
             return float(np.mean(c[-p:]) - m * np.std(c[-p:]))
         if kind == "KELTNER_UPPER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return float(self._ind("EMA", p) + m * self._ind("ATR", p))
+            typical = (h[-p:] + l[-p:] + c[-p:]) / 3.0
+            return float(np.mean(typical) + m * np.mean(h[-p:] - l[-p:]))
         if kind == "KELTNER_LOWER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return float(self._ind("EMA", p) - m * self._ind("ATR", p))
+            typical = (h[-p:] + l[-p:] + c[-p:]) / 3.0
+            return float(np.mean(typical) - m * np.mean(h[-p:] - l[-p:]))
         if kind == "DONCHIAN_HIGH":
             return float(np.max(h[-p - 1:-1]))
         if kind == "DONCHIAN_LOW":

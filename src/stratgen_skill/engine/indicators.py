@@ -22,8 +22,8 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "BB_UPPER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Upper Band"},
         {"name": "BB_MID", "params": ["period"], "default": [20], "description": "Bollinger Middle Band"},
         {"name": "BB_LOWER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Lower Band"},
-        {"name": "KeltnerUpper", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Upper (EMA + mult * ATR)"},
-        {"name": "KeltnerLower", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Lower (EMA - mult * ATR)"},
+        {"name": "KeltnerUpper", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Upper (SMA(Typical) + mult * SMA(High - Low), NT8/Desktop parity)"},
+        {"name": "KeltnerLower", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Lower (SMA(Typical) - mult * SMA(High - Low), NT8/Desktop parity)"},
         {"name": "DONCHIAN_HIGH", "params": ["period"], "default": [20], "description": "Donchian Channel High (prior N bars)"},
         {"name": "DONCHIAN_LOW", "params": ["period"], "default": [20], "description": "Donchian Channel Low (prior N bars)"},
     ],
@@ -158,11 +158,25 @@ def donchian_low(low: np.ndarray, period: int = 20) -> np.ndarray:
 
 
 def keltner_upper(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
-    return ema(close, period) + float(mult) * atr(high, low, close, period)
+    """StratGenV3 Desktop / NinjaTrader 8 KeltnerChannel(mult, period).Upper parity: SMA(Typical) + mult * SMA(High - Low)."""
+    p = max(1, int(period))
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    c = np.asarray(close, dtype=np.float64)
+    typical = (h + l + c) / 3.0
+    bar_range = h - l
+    return sma(typical, p) + float(mult) * sma(bar_range, p)
 
 
 def keltner_lower(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
-    return ema(close, period) - float(mult) * atr(high, low, close, period)
+    """StratGenV3 Desktop / NinjaTrader 8 KeltnerChannel(mult, period).Lower parity: SMA(Typical) - mult * SMA(High - Low)."""
+    p = max(1, int(period))
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    c = np.asarray(close, dtype=np.float64)
+    typical = (h + l + c) / 3.0
+    bar_range = h - l
+    return sma(typical, p) - float(mult) * sma(bar_range, p)
 
 
 def _shift1(arr: Any, n: int) -> np.ndarray:
