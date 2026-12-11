@@ -22,6 +22,8 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "BB_UPPER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Upper Band"},
         {"name": "BB_MID", "params": ["period"], "default": [20], "description": "Bollinger Middle Band"},
         {"name": "BB_LOWER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Lower Band"},
+        {"name": "KeltnerUpper", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Upper (EMA + mult * ATR)"},
+        {"name": "KeltnerLower", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Lower (EMA - mult * ATR)"},
         {"name": "DONCHIAN_HIGH", "params": ["period"], "default": [20], "description": "Donchian Channel High (prior N bars)"},
         {"name": "DONCHIAN_LOW", "params": ["period"], "default": [20], "description": "Donchian Channel Low (prior N bars)"},
     ],
@@ -155,6 +157,73 @@ def donchian_low(low: np.ndarray, period: int = 20) -> np.ndarray:
     return pd.Series(low).shift(1).rolling(p, min_periods=p).min().to_numpy(dtype=np.float64)
 
 
+def keltner_upper(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
+    return ema(close, period) + float(mult) * atr(high, low, close, period)
+
+
+def keltner_lower(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
+    return ema(close, period) - float(mult) * atr(high, low, close, period)
+
+
+def _shift1(arr: Any, n: int) -> np.ndarray:
+    a = np.asarray(arr, dtype=np.float64)
+    if a.ndim == 0:
+        return np.full(n, float(a), dtype=np.float64)
+    out = np.empty_like(a)
+    out[0] = np.nan
+    out[1:] = a[:-1]
+    return out
+
+
+def cross_above(a: Any, b: Any, n: int) -> np.ndarray:
+    a_arr = np.asarray(a, dtype=np.float64)
+    b_arr = np.asarray(b, dtype=np.float64)
+    return (a_arr > b_arr) & (_shift1(a_arr, n) <= _shift1(b_arr, n))
+
+
+def cross_below(a: Any, b: Any, n: int) -> np.ndarray:
+    a_arr = np.asarray(a, dtype=np.float64)
+    b_arr = np.asarray(b, dtype=np.float64)
+    return (a_arr < b_arr) & (_shift1(a_arr, n) >= _shift1(b_arr, n))
+
+
+def mirror_rule_to_short(expr: Optional[str]) -> Optional[str]:
+    """
+    StratGenV3 Directional Mirror: converts a Long rule expression into its symmetric Short counterpart.
+    Example:
+      'Open > KeltnerUpper(30, 2.5) && PrevOpen1 < KeltnerUpper(30, 2.5)'
+      -> 'Open < KeltnerLower(30, 2.5) && PrevOpen1 > KeltnerLower(30, 2.5)'
+    """
+    if not expr or not expr.strip():
+        return None
+    s = expr.strip()
+
+    # Token-safe temporary placeholder swaps so replacements don't collide
+    swaps = [
+        ("KeltnerUpper", "KeltnerLower"),
+        ("KELTNER_UPPER", "KELTNER_LOWER"),
+        ("BollingerBandUpper", "BollingerBandLower"),
+        ("BB_UPPER", "BB_LOWER"),
+        ("DonchianHigh", "DonchianLow"),
+        ("DONCHIAN_HIGH", "DONCHIAN_LOW"),
+        ("CrossAbove", "CrossBelow"),
+        ("PrevHigh1", "PrevLow1"),
+        ("High", "Low"),
+    ]
+    for a, b in swaps:
+        tok = f"__SWAP_{a}__"
+        s = re.sub(rf"\b{a}\b", tok, s)
+        s = re.sub(rf"\b{b}\b", a, s)
+        s = s.replace(tok, b)
+
+    # Flip comparison operators safely
+    s = s.replace(">=", "__GTE__").replace("<=", "__LTE__")
+    s = s.replace(">", "__GT__").replace("<", "__LT__")
+    s = s.replace("__GTE__", "<=").replace("__LTE__", ">=")
+    s = s.replace("__GT__", "<").replace("__LT__", ">")
+    return s
+
+
 # Safe AST whitelist for rule expressions
 _ALLOWED_NODES = (
     ast.Expression,
@@ -266,6 +335,7 @@ def evaluate_rule(
     low_a = df["Low"].to_numpy(dtype=np.float64)
     close_a = df["Close"].to_numpy(dtype=np.float64)
     vol_a = df["Volume"].to_numpy(dtype=np.float64)
+    n_bars = len(df)
 
     env: Dict[str, Any] = {
         "Open": open_a,
@@ -273,6 +343,17 @@ def evaluate_rule(
         "Low": low_a,
         "Close": close_a,
         "Volume": vol_a,
+        "PrevOpen1": _shift1(open_a, n_bars),
+        "PrevHigh1": _shift1(high_a, n_bars),
+        "PrevLow1": _shift1(low_a, n_bars),
+        "PrevClose1": _shift1(close_a, n_bars),
+        "PrevVolume1": _shift1(vol_a, n_bars),
+        "CrossAbove": lambda a, b: cross_above(a, b, n_bars),
+        "CrossBelow": lambda a, b: cross_below(a, b, n_bars),
+        "KeltnerUpper": lambda p=20, m=2.0: keltner_upper(high_a, low_a, close_a, p, m),
+        "KeltnerLower": lambda p=20, m=2.0: keltner_lower(high_a, low_a, close_a, p, m),
+        "KELTNER_UPPER": lambda p=20, m=2.0: keltner_upper(high_a, low_a, close_a, p, m),
+        "KELTNER_LOWER": lambda p=20, m=2.0: keltner_lower(high_a, low_a, close_a, p, m),
         "SMA": lambda p=20: sma(close_a, p),
         "EMA": lambda p=20: ema(close_a, p),
         "WMA": lambda p=20: wma(close_a, p),

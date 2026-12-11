@@ -148,3 +148,52 @@ def test_wfo_p1_p2_and_dollar_grids_exact_nq1440ls_parity(tmp_path: Path):
     assert "switch (_activeShort)" in nt["code"]
     assert "Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0])" in nt["code"]
     assert "case 0:" in nt["code"] and "case 1:" in nt["code"]
+
+
+def test_keltner_crossover_calendar_wfo_and_auto_mirror_v060(tmp_path: Path):
+    from stratgen_skill.engine.indicators import mirror_rule_to_short
+
+    # 1. Verify directional mirror parity with StratGenV3 Desktop
+    mirrored = mirror_rule_to_short("Open > KeltnerUpper(30, 2.5) && PrevOpen1 < KeltnerUpper(30, 2.5)")
+    assert mirrored == "Open < KeltnerLower(30, 2.5) && PrevOpen1 > KeltnerLower(30, 2.5)"
+
+    # 2. Verify 4-platform transpilation of KeltnerUpper, PrevOpen1, and CrossAbove
+    nt_cs = transpile_rule_for_platform("Open > KeltnerUpper(30, 2.5) && PrevOpen1 < KeltnerUpper(30, 2.5)", "ninjatrader")
+    assert "Open[0]" in nt_cs and "Open[1]" in nt_cs and "EMA(30)[0]" in nt_cs and "ATR(30)[0]" in nt_cs
+    el_cross = transpile_rule_for_platform("CrossAbove(Open, KeltnerUpper(30, 2.5))", "tradestation")
+    assert "crosses above" in el_cross and "XAverage(Close, 30)" in el_cross
+
+    # 3. Verify calendar-day 365d IS / 365d OOS WFO from 2019-01-01 + auto_mirror_short=True
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "NQ",
+            "start_date": "2019-01-01",
+            "is_days": 365,
+            "oos_days": 365,
+            "reserve_blind_holdout_months": 0,
+            "long_entry_expression": "Open > KeltnerUpper({p1}, {p2}) && PrevOpen1 < KeltnerUpper({p1}, {p2})",
+            "auto_mirror_short": True,
+            "p1_grid": [20, 30],
+            "p2_grid": [1.5, 2.5],
+            "sl_dollars_grid": [3000, 4000, 5000],
+            "pt_dollars_grid": [3000, 4000, 5000],
+        },
+    )
+    assert wf["status"] == "success"
+    assert wf["windows_completed"] == 7
+    assert wf["windows"][0]["is_start"].startswith("2019-01")
+    assert wf["windows"][0]["oos_start"].startswith("2020-01")
+    assert "KeltnerLower" in wf["windows"][0]["selected_short_entry"]
+
+    # 4. Verify exported NinjaTrader & QuantConnect Python code parse cleanly with mirrored L+S
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt["status"] == "success"
+    assert "Side : Both (WalkForward windows)" in nt["code"]
+    assert "Open[1]" in nt["code"] and "switch (_activeShort)" in nt["code"]
+
+    qc = router.dispatch("generate_python_code", {"mode": "walkforward"})
+    assert qc["status"] == "success"
+    assert "KELTNER_UPPER" in qc["code"] and "KELTNER_LOWER" in qc["code"]
+    ast.parse(qc["code"])

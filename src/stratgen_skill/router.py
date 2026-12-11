@@ -21,7 +21,7 @@ from stratgen_skill.engine.codegen import (
     generate_tradestation_code,
 )
 from stratgen_skill.engine.data import DataRegistry
-from stratgen_skill.engine.indicators import SIGNAL_CATALOG, validate_rule_expression
+from stratgen_skill.engine.indicators import SIGNAL_CATALOG, mirror_rule_to_short, validate_rule_expression
 from stratgen_skill.engine.montecarlo import run_monte_carlo
 from stratgen_skill.engine.portfolio import PortfolioManager, compute_parameter_heatmap
 from stratgen_skill.engine.walkforward import run_walkforward
@@ -258,13 +258,22 @@ class StratGenRouter:
             if k in args and args[k] is not None:
                 setattr(trial_cfg, k, args[k])
 
+        long_entry = args.get("long_entry_expression")
+        short_entry = args.get("short_entry_expression")
+        long_exit = args.get("long_exit_expression")
+        short_exit = args.get("short_exit_expression")
+        if args.get("auto_mirror_short") and not short_entry and long_entry:
+            short_entry = mirror_rule_to_short(long_entry)
+        if args.get("auto_mirror_short") and not short_exit and long_exit:
+            short_exit = mirror_rule_to_short(long_exit)
+
         res = run_bar_close_backtest(
             df=df,
             symbol=symbol,
-            long_entry_expr=args.get("long_entry_expression"),
-            short_entry_expr=args.get("short_entry_expression"),
-            long_exit_expr=args.get("long_exit_expression"),
-            short_exit_expr=args.get("short_exit_expression"),
+            long_entry_expr=long_entry,
+            short_entry_expr=short_entry,
+            long_exit_expr=long_exit,
+            short_exit_expr=short_exit,
             settings=trial_cfg,
             custom_signals=self.custom_signals,
             min_ret_dd_override=args.get("min_ret_dd"),
@@ -321,10 +330,11 @@ class StratGenRouter:
         reserve_months = int(args.get("reserve_blind_holdout_months", self.settings.pillar5_holdout_months))
 
         df = self.data.load_bars(symbol=symbol, timeframe=timeframe)
-        latest_dt = pd.Timestamp(df["Date"].iloc[-1])
-        # Slice to requested 6-8 years + reserved holdout tail so walkforward() can cleanly split & lock the holdout
-        start_dt = latest_dt - pd.DateOffset(days=int(round(years * 365.25))) - pd.DateOffset(months=reserve_months)
-        df = df[df["Date"] >= start_dt].reset_index(drop=True)
+        explicit_start = args.get("start_date")
+        if not explicit_start:
+            latest_dt = pd.Timestamp(df["Date"].iloc[-1])
+            start_dt = latest_dt - pd.DateOffset(days=int(round(years * 365.25))) - pd.DateOffset(months=reserve_months)
+            df = df[df["Date"] >= start_dt].reset_index(drop=True)
 
         trial_cfg = deepcopy(self.settings)
         for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "principal_account_size", "contracts"):
@@ -342,6 +352,10 @@ class StratGenRouter:
             custom_signals=self.custom_signals,
             windows=int(args.get("windows", 6)),
             in_sample_ratio=float(args.get("in_sample_ratio", 0.70)),
+            is_days=int(args["is_days"]) if args.get("is_days") is not None else None,
+            oos_days=int(args["oos_days"]) if args.get("oos_days") is not None else None,
+            start_date=explicit_start,
+            auto_mirror_short=bool(args.get("auto_mirror_short", False)),
             reserve_blind_holdout_months=reserve_months,
             sl_grid=args.get("sl_grid"),
             pt_grid=args.get("pt_grid"),

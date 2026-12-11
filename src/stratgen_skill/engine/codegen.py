@@ -125,12 +125,41 @@ class _RuleTranspiler:
             "BOLLINGERBANDLOWER": "BB_LOWER",
             "DONCHIANHIGH": "DONCHIAN_HIGH",
             "DONCHIANLOW": "DONCHIAN_LOW",
+            "KELTNERUPPER": "KELTNER_UPPER",
+            "KELTNERLOWER": "KELTNER_LOWER",
         }
         key = alias_map.get(key, key)
         self.used_indicators.append((key, tuple(args)))
 
+        if key in ("CROSSABOVE", "CROSSBELOW") and len(raw_args) == 2:
+            a_expr = self._emit(raw_args[0])
+            b_expr = self._emit(raw_args[1])
+            if self.target in ("tradestation", "multicharts"):
+                kw = "crosses above" if key == "CROSSABOVE" else "crosses below"
+                return f"(({a_expr}) {kw} ({b_expr}))"
+            if self.target == "ninjatrader":
+                a_prev = a_expr.replace("[0]", "[1]")
+                b_prev = b_expr.replace("[0]", "[1]")
+                return (
+                    f"(({a_expr} > {b_expr}) && ({a_prev} <= {b_prev}))"
+                    if key == "CROSSABOVE"
+                    else f"(({a_expr} < {b_expr}) && ({a_prev} >= {b_prev}))"
+                )
+            # QuantConnect Python
+            return (
+                f"(({a_expr}) > ({b_expr}))"
+                if key == "CROSSABOVE"
+                else f"(({a_expr}) < ({b_expr}))"
+            )
+
         if self.target == "ninjatrader":
             p = int(args[0]) if len(args) >= 1 else 20
+            if key == "KELTNER_UPPER":
+                m = float(args[1]) if len(args) > 1 else 2.0
+                return f"(EMA({p})[0] + {m} * ATR({p})[0])"
+            if key == "KELTNER_LOWER":
+                m = float(args[1]) if len(args) > 1 else 2.0
+                return f"(EMA({p})[0] - {m} * ATR({p})[0])"
             if key == "SMA":
                 return f"SMA({p})[0]"
             if key == "EMA":
@@ -180,6 +209,12 @@ class _RuleTranspiler:
 
         # TradeStation EasyLanguage & MultiCharts PowerLanguage
         p = int(args[0]) if len(args) >= 1 else 20
+        if key == "KELTNER_UPPER":
+            m = float(args[1]) if len(args) > 1 else 2.0
+            return f"(XAverage(Close, {p}) + {m} * AvgTrueRange({p}))"
+        if key == "KELTNER_LOWER":
+            m = float(args[1]) if len(args) > 1 else 2.0
+            return f"(XAverage(Close, {p}) - {m} * AvgTrueRange({p}))"
         if key == "SMA":
             return f"Average(Close, {p})"
         if key == "EMA":
@@ -239,6 +274,19 @@ class _RuleTranspiler:
                 if self.target == "quantconnect":
                     return f"bar.{field}"
                 return field
+            prev_map = {
+                "PrevOpen1": ("Open[1]", "self._opens[-2]", "Open[1]"),
+                "PrevHigh1": ("High[1]", "self._highs[-2]", "High[1]"),
+                "PrevLow1": ("Low[1]", "self._lows[-2]", "Low[1]"),
+                "PrevClose1": ("Close[1]", "self._closes[-2]", "Close[1]"),
+                "PrevVolume1": ("Volume[1]", "self._volumes[-2]", "Volume[1]"),
+            }
+            if field in prev_map:
+                if self.target == "ninjatrader":
+                    return prev_map[field][0]
+                if self.target == "quantconnect":
+                    return prev_map[field][1]
+                return prev_map[field][2]
             return field
 
         if isinstance(node, ast.Call):
@@ -883,6 +931,12 @@ class {cls}(QCAlgorithm):
         if kind == "BB_LOWER":
             m = float(args[1]) if len(args) > 1 else 2.0
             return float(np.mean(c[-p:]) - m * np.std(c[-p:]))
+        if kind == "KELTNER_UPPER":
+            m = float(args[1]) if len(args) > 1 else 2.0
+            return float(self._ind("EMA", p) + m * self._ind("ATR", p))
+        if kind == "KELTNER_LOWER":
+            m = float(args[1]) if len(args) > 1 else 2.0
+            return float(self._ind("EMA", p) - m * self._ind("ATR", p))
         if kind == "DONCHIAN_HIGH":
             return float(np.max(h[-p - 1:-1]))
         if kind == "DONCHIAN_LOW":

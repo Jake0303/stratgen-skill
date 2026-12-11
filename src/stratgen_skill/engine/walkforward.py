@@ -13,6 +13,7 @@ from stratgen_skill.engine.backtester import (
     compute_performance_metrics,
     run_bar_close_backtest,
 )
+from stratgen_skill.engine.indicators import mirror_rule_to_short
 
 
 def _format_rule_template(expr: Optional[str], p1: Optional[Any], p2: Optional[Any]) -> Optional[str]:
@@ -38,6 +39,10 @@ def run_walkforward(
     custom_signals: Optional[Dict[str, str]] = None,
     windows: int = 6,
     in_sample_ratio: float = 0.70,
+    is_days: Optional[int] = None,
+    oos_days: Optional[int] = None,
+    start_date: Optional[str] = None,
+    auto_mirror_short: bool = False,
     reserve_blind_holdout_months: int = 6,
     sl_grid: Optional[List[float]] = None,
     pt_grid: Optional[List[float]] = None,
@@ -56,7 +61,19 @@ def run_walkforward(
       - Pillar 5B Anti-Leakage Blind 6-Month Holdout reservation (`reserve_blind_holdout_months`)
     """
     cfg = deepcopy(settings or StratGenSettings())
+    if auto_mirror_short and not short_entry_expr and long_entry_expr:
+        short_entry_expr = mirror_rule_to_short(long_entry_expr)
+    if auto_mirror_short and not short_exit_expr and long_exit_expr:
+        short_exit_expr = mirror_rule_to_short(long_exit_expr)
+
     df_sorted = df.sort_values("Date").reset_index(drop=True)
+    if start_date:
+        # Keep 60 warmup bars before start_date so indicators are warm on day 1
+        start_ts = pd.Timestamp(start_date)
+        mask = df_sorted["Date"] >= start_ts
+        if mask.any():
+            first_idx = int(mask.idxmax())
+            df_sorted = df_sorted.iloc[max(0, first_idx - 60):].reset_index(drop=True)
     latest_date = pd.Timestamp(df_sorted["Date"].iloc[-1])
 
     holdout_info: Dict[str, Any] = {
@@ -94,13 +111,42 @@ def run_walkforward(
     p1_candidates: List[Any] = list(p1_grid) if p1_grid else [None]
     p2_candidates: List[Any] = list(p2_grid) if p2_grid else [None]
 
-    # Rolling window sizing
-    oos_len = max(40, int((n * (1.0 - in_sample_ratio)) / windows))
-    is_len = max(100, int(oos_len * (in_sample_ratio / max(0.05, 1.0 - in_sample_ratio))))
-    if is_len + oos_len * windows > n:
-        step = max(30, (n - 100) // windows)
-        oos_len = step
-        is_len = max(80, n - oos_len * windows)
+    # Build window index tuples: (is_start_idx, oos_start_idx, oos_end_idx)
+    window_bounds: List[Tuple[int, int, int]] = []
+    if is_days and oos_days:
+        wfo_first_dt = pd.Timestamp(start_date) if start_date else pd.Timestamp(wfo_df["Date"].iloc[0])
+        wfo_last_dt = pd.Timestamp(wfo_df["Date"].iloc[-1])
+        cur_is_start = wfo_first_dt
+        while True:
+            cur_oos_start = cur_is_start + pd.Timedelta(days=int(is_days))
+            if cur_oos_start >= wfo_last_dt:
+                break
+            cur_oos_end = min(cur_oos_start + pd.Timedelta(days=int(oos_days)), wfo_last_dt)
+            is_mask = wfo_df["Date"] >= cur_is_start
+            oos_mask = wfo_df["Date"] >= cur_oos_start
+            end_mask = wfo_df["Date"] <= cur_oos_end
+            if not is_mask.any() or not oos_mask.any() or not end_mask.any():
+                break
+            is_s_i = int(is_mask.idxmax())
+            oos_s_i = int(oos_mask.idxmax())
+            oos_e_i = int(end_mask[end_mask].index[-1]) + 1
+            if oos_s_i - is_s_i >= 30 and oos_e_i - oos_s_i >= 10:
+                window_bounds.append((is_s_i, oos_s_i, oos_e_i))
+            cur_is_start = cur_is_start + pd.Timedelta(days=int(oos_days))
+    else:
+        # Bar-count rolling window sizing
+        oos_len = max(40, int((n * (1.0 - in_sample_ratio)) / windows))
+        is_len = max(100, int(oos_len * (in_sample_ratio / max(0.05, 1.0 - in_sample_ratio))))
+        if is_len + oos_len * windows > n:
+            step = max(30, (n - 100) // windows)
+            oos_len = step
+            is_len = max(80, n - oos_len * windows)
+        for w in range(windows):
+            oos_end = n - (windows - 1 - w) * oos_len
+            oos_start = max(is_len, oos_end - oos_len)
+            is_start = max(0, oos_start - is_len)
+            if oos_end - oos_start >= 20 and oos_start - is_start >= 40:
+                window_bounds.append((is_start, oos_start, oos_end))
 
     all_oos_trades: List[TradeRecord] = []
     window_summaries: List[Dict[str, Any]] = []
@@ -111,14 +157,9 @@ def run_walkforward(
         p2_candidates[0],
     )
 
-    for w in range(windows):
-        oos_end = n - (windows - 1 - w) * oos_len
-        oos_start = max(is_len, oos_end - oos_len)
-        is_start = max(0, oos_start - is_len)
-        if oos_end - oos_start < 20 or oos_start - is_start < 40:
-            continue
-
-        is_slice = wfo_df.iloc[is_start:oos_start].reset_index(drop=True)
+    for w, (is_start, oos_start, oos_end) in enumerate(window_bounds):
+        is_warmup_start = max(0, is_start - 60)
+        is_slice = wfo_df.iloc[is_warmup_start:oos_start].reset_index(drop=True)
         warmup_start = max(0, oos_start - 60)
         oos_slice_with_warmup = wfo_df.iloc[warmup_start:oos_end].reset_index(drop=True)
         oos_start_dt = pd.Timestamp(wfo_df["Date"].iloc[oos_start])
