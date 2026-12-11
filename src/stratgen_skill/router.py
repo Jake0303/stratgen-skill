@@ -410,7 +410,199 @@ class StratGenRouter:
             "oos_max_drawdown_pct": m["max_drawdown_pct"],
             "oos_trades_count": m["trades_count"],
             "gate_reasons": m["gate_reasons"],
-            "next_step": "Proceed to Pillar 4 (run_monte_carlo_analysis with simulations=1000, oos_only=true)" if m["passed_gate"] else "Refine or split Long/Short in Pillar 3.",
+            "next_step": "Proceed to Pillar 4 (run_monte_carlo_analysis with simulations=1000, oos_only=true)" if m["passed_gate"] else "Try run_separate_long_short_walkforward (independent Long-Only + Short-Only WFO -> Combine L+S) or refine rules in Pillar 1.",
+        }
+
+    def _tool_run_separate_long_short_walkforward(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        StratGenV3 Desktop Directional Workflow:
+          1. Run an independent Long-Only Walk-Forward (optimizing its own p1/p2 & SL/PT per window).
+          2. Run an independent Short-Only Walk-Forward (using explicit short_entry_expression or directional mirror).
+          3. Stitch combined Both (L+S) OOS trades & metrics, optionally add Long, Short, and Combined L+S to Portfolio,
+             and store independent `long_windows` + `short_windows` for exact `nq1440LS` code export.
+        """
+        from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
+
+        symbol = args.get("symbol", self.settings.active_symbol)
+        timeframe = args.get("timeframe", self.settings.active_timeframe)
+        years = float(args.get("years", self.settings.pillar3_years))
+        reserve_months = int(args.get("reserve_blind_holdout_months", self.settings.pillar5_holdout_months))
+
+        long_entry = args.get("long_entry_expression")
+        short_entry = args.get("short_entry_expression")
+        long_exit = args.get("long_exit_expression")
+        short_exit = args.get("short_exit_expression")
+        if not short_entry and long_entry and args.get("auto_mirror_short", True):
+            short_entry = mirror_rule_to_short(long_entry)
+        if not short_exit and long_exit and args.get("auto_mirror_short", True):
+            short_exit = mirror_rule_to_short(long_exit)
+        if not long_entry or not short_entry:
+            return {
+                "status": "error",
+                "error": "Both long_entry_expression and short_entry_expression (or auto_mirror_short=true) are required.",
+            }
+
+        df = self.data.load_bars(symbol=symbol, timeframe=timeframe)
+        explicit_start = args.get("start_date")
+        if not explicit_start:
+            latest_dt = pd.Timestamp(df["Date"].iloc[-1])
+            start_dt = latest_dt - pd.DateOffset(days=int(round(years * 365.25))) - pd.DateOffset(months=reserve_months)
+            df = df[df["Date"] >= start_dt].reset_index(drop=True)
+
+        trial_cfg = deepcopy(self.settings)
+        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "principal_account_size", "contracts"):
+            if k in args and args[k] is not None:
+                setattr(trial_cfg, k, args[k])
+
+        common_kw = dict(
+            df=df,
+            symbol=symbol,
+            settings=trial_cfg,
+            custom_signals=self.custom_signals,
+            windows=int(args.get("windows", 6)),
+            in_sample_ratio=float(args.get("in_sample_ratio", 0.70)),
+            is_days=int(args["is_days"]) if args.get("is_days") is not None else None,
+            oos_days=int(args["oos_days"]) if args.get("oos_days") is not None else None,
+            start_date=explicit_start,
+            reserve_blind_holdout_months=reserve_months,
+            sl_grid=args.get("sl_grid"),
+            pt_grid=args.get("pt_grid"),
+            sl_dollars_grid=args.get("sl_dollars_grid"),
+            pt_dollars_grid=args.get("pt_dollars_grid"),
+            p1_grid=args.get("p1_grid"),
+            p2_grid=args.get("p2_grid"),
+            min_ret_dd_override=args.get("min_ret_dd"),
+            max_dd_pct_override=args.get("max_dd_pct"),
+        )
+
+        # 1. Independent Long-Only WFO
+        wf_long = run_walkforward(
+            long_entry_expr=long_entry,
+            short_entry_expr=None,
+            long_exit_expr=long_exit,
+            short_exit_expr=None,
+            **common_kw,
+        )
+        # 2. Independent Short-Only WFO
+        wf_short = run_walkforward(
+            long_entry_expr=None,
+            short_entry_expr=short_entry,
+            long_exit_expr=None,
+            short_exit_expr=short_exit,
+            **common_kw,
+        )
+
+        # 3. Stitch Combined Both (L+S) OOS trades & metrics
+        combined_trades = sorted(
+            wf_long["oos_trades"] + wf_short["oos_trades"],
+            key=lambda t: t.get("exit_time", ""),
+        )
+        combined_metrics = compute_performance_metrics(
+            trades=[TradeRecord(**t) for t in combined_trades],
+            principal_account_size=trial_cfg.principal_account_size,
+            min_ret_dd=args.get("min_ret_dd") if args.get("min_ret_dd") is not None else trial_cfg.min_ret_dd,
+            max_dd_pct_of_principal=(
+                args.get("max_dd_pct") if args.get("max_dd_pct") is not None else trial_cfg.max_dd_pct_of_principal
+            ),
+        )
+
+        combined_rules = {
+            "long_entry": wf_long["rules"].get("long_entry"),
+            "long_exit": wf_long["rules"].get("long_exit"),
+            "short_entry": wf_short["rules"].get("short_entry"),
+            "short_exit": wf_short["rules"].get("short_exit"),
+        }
+
+        combined_wf = {
+            "symbol": wf_long["symbol"],
+            "timeframe": timeframe,
+            "pillar": 3,
+            "mode": "separate_long_short_combined",
+            "wfo_start_date": wf_long["wfo_start_date"],
+            "wfo_end_date": wf_long["wfo_end_date"],
+            "windows_completed": wf_long["windows_completed"],
+            "risk_mode": wf_long["risk_mode"],
+            "blind_holdout": wf_long["blind_holdout"],
+            "locked_final_params": wf_long["locked_final_params"],
+            "locked_final_params_long": wf_long["locked_final_params"],
+            "locked_final_params_short": wf_short["locked_final_params"],
+            "global_rules_applied": wf_long["global_rules_applied"],
+            "rules": combined_rules,
+            "oos_metrics": combined_metrics,
+            "windows": wf_long["windows"],
+            "long_windows": wf_long["windows"],
+            "short_windows": wf_short["windows"],
+            "oos_trades": combined_trades,
+        }
+        self.last_walkforward = combined_wf
+
+        bh = wf_long["blind_holdout"]
+        self.holdout_lock = {
+            "reserved": bh["reserved"],
+            "consumed": False,
+            "symbol": wf_long["symbol"],
+            "timeframe": timeframe,
+            "holdout_start_date": bh["holdout_start_date"],
+            "holdout_end_date": bh["holdout_end_date"],
+            "locked_params": wf_long["locked_final_params"],
+            "locked_rules": combined_rules,
+        }
+
+        added_portfolio: Dict[str, Any] = {}
+        if args.get("add_to_portfolio", True):
+            prefix = args.get("strategy_name") or f"{wf_long['symbol']}_SepLS"
+            e_l = self.portfolio.add_strategy(
+                name=f"{prefix}_Long",
+                symbol=wf_long["symbol"],
+                timeframe=timeframe,
+                rules=wf_long["rules"],
+                metrics=wf_long["oos_metrics"],
+                trades=wf_long["oos_trades"],
+                params=wf_long["locked_final_params"],
+                start_date=wf_long["wfo_start_date"],
+                end_date=wf_long["wfo_end_date"],
+            )
+            e_s = self.portfolio.add_strategy(
+                name=f"{prefix}_Short",
+                symbol=wf_short["symbol"],
+                timeframe=timeframe,
+                rules=wf_short["rules"],
+                metrics=wf_short["oos_metrics"],
+                trades=wf_short["oos_trades"],
+                params=wf_short["locked_final_params"],
+                start_date=wf_short["wfo_start_date"],
+                end_date=wf_short["wfo_end_date"],
+            )
+            e_c = self.portfolio.add_strategy(
+                name=f"{prefix}_Combined_LS",
+                symbol=wf_long["symbol"],
+                timeframe=timeframe,
+                rules=combined_rules,
+                metrics=combined_metrics,
+                trades=combined_trades,
+                params={"long": wf_long["locked_final_params"], "short": wf_short["locked_final_params"]},
+                start_date=wf_long["wfo_start_date"],
+                end_date=wf_long["wfo_end_date"],
+            )
+            added_portfolio = {
+                "long_strategy": e_l["strategy_name"],
+                "short_strategy": e_s["strategy_name"],
+                "combined_strategy": e_c["strategy_name"],
+            }
+
+        return {
+            "status": "success",
+            "pillar": 3,
+            "mode": "separate_long_short_combined",
+            "symbol": wf_long["symbol"],
+            "risk_mode": wf_long["risk_mode"],
+            "windows_completed": wf_long["windows_completed"],
+            "long_oos_metrics": {k: v for k, v in wf_long["oos_metrics"].items() if k not in ("equity_curve", "daily_pnl")},
+            "short_oos_metrics": {k: v for k, v in wf_short["oos_metrics"].items() if k not in ("equity_curve", "daily_pnl")},
+            "combined_oos_metrics": {k: v for k, v in combined_metrics.items() if k not in ("equity_curve", "daily_pnl")},
+            "long_windows": wf_long["windows"],
+            "short_windows": wf_short["windows"],
+            "portfolio_entries": added_portfolio,
         }
 
     # --- Pillar 4: Monte Carlo Stress Test (1,000 Sims on WFO OOS Trades Only or Portfolio) ---
@@ -688,11 +880,17 @@ class StratGenRouter:
         name = args.get("strategy_name")
         mode = args.get("mode", "auto")
         wfo_windows = args.get("wfo_windows")
+        wfo_windows_long = args.get("wfo_windows_long")
+        wfo_windows_short = args.get("wfo_windows_short")
         if wfo_windows is None and self.last_walkforward and mode in ("auto", "walkforward"):
             wfo_windows = self.last_walkforward.get("windows")
+            wfo_windows_long = self.last_walkforward.get("long_windows") or wfo_windows
+            wfo_windows_short = self.last_walkforward.get("short_windows") or wfo_windows
         resolved_mode = "walkforward" if (mode == "walkforward" or (mode == "auto" and wfo_windows)) else "backtest"
         if resolved_mode == "backtest":
             wfo_windows = None
+            wfo_windows_long = None
+            wfo_windows_short = None
 
         if name:
             strat = self.portfolio.find_strategy(name)
@@ -704,6 +902,8 @@ class StratGenRouter:
                     strat["rules"],
                     resolved_mode,
                     wfo_windows,
+                    wfo_windows_long,
+                    wfo_windows_short,
                 )
         source = self.last_walkforward or self.last_backtest
         if source:
@@ -714,6 +914,8 @@ class StratGenRouter:
                 source["rules"],
                 resolved_mode,
                 wfo_windows,
+                wfo_windows_long,
+                wfo_windows_short,
             )
         return (
             name,
@@ -727,22 +929,34 @@ class StratGenRouter:
             },
             resolved_mode,
             wfo_windows,
+            wfo_windows_long,
+            wfo_windows_short,
         )
 
     def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
-        return generate_ninjatrader8_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
+        name, sym, tf, rules, mode, wf_win, wf_l, wf_s = self._resolve_export_context(args)
+        return generate_ninjatrader8_code(
+            name,
+            sym,
+            rules,
+            self.settings,
+            mode=mode,
+            wfo_windows=wf_win,
+            wfo_windows_long=wf_l,
+            wfo_windows_short=wf_s,
+            timeframe=tf,
+        )
 
     def _tool_generate_tradestation_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        name, sym, tf, rules, mode, wf_win, _, _ = self._resolve_export_context(args)
         return generate_tradestation_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     def _tool_generate_multicharts_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        name, sym, tf, rules, mode, wf_win, _, _ = self._resolve_export_context(args)
         return generate_multicharts_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     def _tool_generate_python_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        name, sym, tf, rules, mode, wf_win, _, _ = self._resolve_export_context(args)
         return generate_python_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---

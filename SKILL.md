@@ -49,11 +49,16 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 ### Pillar 3 — Walk-Forward Analysis (6–8 Years)
 1. Ask/check whether the user intends to use **Pillar 5B (6-Month Blind Holdout Shortcut)**:
    - If **Yes**: Lock `reserve_blind_holdout_months = 6` **before** running Pillar 3 so the final 6 months of data are strictly excluded from the Walk-Forward window.
-2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` and evaluate with `evaluate_walkforward_results`.
+2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` (supporting calendar-day `start_date`, `is_days`, `oos_days` AND `p1_grid`/`p2_grid` + `sl_dollars_grid`/`pt_dollars_grid`) and evaluate with `evaluate_walkforward_results`.
 3. **Pass Gate:**
    - OOS `Ret/DD > 2.0` (or user custom goal)
    - OOS `Max DD <= 10%` of principal account size (or user custom goal)
-4. **On Failure:** Try `retry_separate_long_short_walkforward` or `retry_walkforward_with_learned_signals`, or return to Pillar 1.
+4. **On Failure — 4-Mode Directional Playbook (StratGenV3 Desktop Parity):**
+   Equity index futures (like `NQ`, `ES`) and commodities behave asymmetrically in bull vs. bear regimes. Always leverage all **4 directional modes**:
+   - **Mode 1 (`Long Only`):** Test `long_entry_expression` alone (omit `short_entry_expression`).
+   - **Mode 2 (`Short Only`):** Test `short_entry_expression` alone (either mirrored or Short-specific logic/params).
+   - **Mode 3 (`Both — Mirrored`):** Pass `auto_mirror_short = true` to run Long + symmetric mirrored Short (`KeltnerUpper` ↔ `KeltnerLower`, `CrossAbove` ↔ `CrossBelow`, `High` ↔ `Low`, `>` ↔ `<`) simultaneously.
+   - **Mode 4 (`Separate Long → Separate Short → Combine L+S`):** When `Both` fails or to maximize asymmetric edge, call **`run_separate_long_short_walkforward`** (or run a Long-Only WFO first, find a passing strategy, then run a Short-Only WFO separately and call `combine_portfolio_long_short`). This optimizes Long `[L0..Ln]` and Short `[S0..Sn]` parameters independently per window, stitches the combined `Both (L+S)` OOS ledger, adds Long + Short + Combined `L+S` to the Portfolio, and feeds both independent schedules directly into NinjaTrader 8 `switch (_activeLong)` / `switch (_activeShort)` code export!
 
 ### Pillar 4 — Monte Carlo Stress Test (1,000 Simulations, WFO OOS Only)
 1. Run `run_monte_carlo_analysis` with `simulations = 1000` and `oos_only = true` strictly on the **Walk-Forward Out-of-Sample trade ledger** (never in-sample trades).

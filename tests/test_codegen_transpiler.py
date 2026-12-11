@@ -197,3 +197,41 @@ def test_keltner_crossover_calendar_wfo_and_auto_mirror_v060(tmp_path: Path):
     assert qc["status"] == "success"
     assert "KELTNER_UPPER" in qc["code"] and "KELTNER_LOWER" in qc["code"]
     ast.parse(qc["code"])
+
+
+def test_separate_long_short_walkforward_and_independent_nt8_arrays_v070(tmp_path: Path):
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    res = router.dispatch(
+        "run_separate_long_short_walkforward",
+        {
+            "symbol": "NQ",
+            "strategy_name": "NQ_Keltner_Sep",
+            "start_date": "2019-01-01",
+            "is_days": 365,
+            "oos_days": 365,
+            "reserve_blind_holdout_months": 0,
+            "long_entry_expression": "Open > KeltnerUpper({p1}, {p2}) && PrevOpen1 < KeltnerUpper({p1}, {p2})",
+            "auto_mirror_short": True,
+            "add_to_portfolio": True,
+            "p1_grid": [20, 30],
+            "p2_grid": [1.5, 2.5],
+            "sl_dollars_grid": [3000, 5000],
+            "pt_dollars_grid": [3000, 5000],
+        },
+    )
+    assert res["status"] == "success"
+    assert res["mode"] == "separate_long_short_combined"
+    assert len(res["long_windows"]) == 7
+    assert len(res["short_windows"]) == 7
+    assert res["portfolio_entries"]["long_strategy"] == "NQ_Keltner_Sep_Long"
+    assert res["portfolio_entries"]["short_strategy"] == "NQ_Keltner_Sep_Short"
+    assert res["portfolio_entries"]["combined_strategy"] == "NQ_Keltner_Sep_Combined_LS"
+    assert router.dispatch("get_portfolio_summary")["strategy_count"] == 3
+
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt["status"] == "success"
+    assert "Side : Both (WalkForward windows)" in nt["code"]
+    assert "/* Walk-Forward Windows (Long):" in nt["code"]
+    assert "* Walk-Forward Windows (Short):" in nt["code"]
+    assert "[L0]" in nt["code"] and "[S0]" in nt["code"]
+    assert "switch (_activeLong)" in nt["code"] and "switch (_activeShort)" in nt["code"]

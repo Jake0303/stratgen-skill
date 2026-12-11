@@ -352,6 +352,8 @@ def generate_ninjatrader8_code(
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    wfo_windows_long: Optional[List[Dict[str, Any]]] = None,
+    wfo_windows_short: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
 ) -> Dict[str, Any]:
     cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
@@ -368,9 +370,11 @@ def generate_ninjatrader8_code(
     trail_pct = float(settings.trailing_stop_pct or 0.0)
     nbars = int(settings.max_hold_bars or 0)
     slip = float(settings.slippage_ticks)
-    is_wf = mode.lower() == "walkforward" or bool(wfo_windows)
+    is_wf = mode.lower() == "walkforward" or bool(wfo_windows or wfo_windows_long or wfo_windows_short)
 
-    wins = list(wfo_windows or []) if is_wf else []
+    wins_l = list(wfo_windows_long or wfo_windows or []) if is_wf else []
+    wins_s = list(wfo_windows_short or wfo_windows or []) if is_wf else []
+    wins = wins_l or wins_s
     use_currency = (
         any(w.get("risk_mode") == "currency" for w in wins)
         if wins
@@ -389,8 +393,10 @@ def generate_ninjatrader8_code(
     long_exit_cs = nt.transpile(rules.get("long_exit"))
     short_exit_cs = nt.transpile(rules.get("short_exit"))
 
-    n_win = max(1, len(wins))
-    last_idx = n_win - 1
+    n_win_l = max(1, len(wins_l))
+    n_win_s = max(1, len(wins_s))
+    last_idx_l = n_win_l - 1
+    last_idx_s = n_win_s - 1
 
     def _win_pt_sl(w: Dict[str, Any]):
         if use_currency:
@@ -408,7 +414,7 @@ def generate_ninjatrader8_code(
     if is_wf and wins:
         wf_comment_lines.append("/* Walk-Forward Windows (Long):")
         wf_comment_lines.append("* Boundary Mode : HalfOpen")
-        for idx, w in enumerate(wins):
+        for idx, w in enumerate(wins_l):
             w_pt, w_sl = _win_pt_sl(w)
             w_l_ent = w.get("selected_long_entry") or long_entry_raw
             w_l_ext = w.get("selected_long_exit") or long_exit_raw
@@ -420,7 +426,7 @@ def generate_ninjatrader8_code(
             )
         if side_tag in ("S", "LS"):
             wf_comment_lines.append("* Walk-Forward Windows (Short):")
-            for idx, w in enumerate(wins):
+            for idx, w in enumerate(wins_s):
                 w_pt, w_sl = _win_pt_sl(w)
                 w_s_ent = w.get("selected_short_entry") or short_entry_raw
                 w_s_ext = w.get("selected_short_exit") or short_exit_raw
@@ -438,33 +444,51 @@ def generate_ninjatrader8_code(
     long_switch_cases: List[str] = []
     short_switch_cases: List[str] = []
     if is_wf and wins:
-        first_oos = _to_csharp_date(wins[0]["oos_start"])
-        cfg_lines.append(f"        _oosStartDateL = {first_oos};")
-        cfg_lines.append(f"        _oosStartDateS = {first_oos};")
-        for idx, w in enumerate(wins):
-            is_s = _to_csharp_date(w["is_start"])
-            oos_s = _to_csharp_date(w["oos_start"])
-            oos_e = _to_csharp_date(w["oos_end"])
-            w_pt, w_sl = _win_pt_sl(w)
-            cfg_lines.extend(
-                [
-                    f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
-                    f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {trail_pct}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = 0; _mslL[{idx}] = 0;",
-                    f"        _warmupStartS[{idx}] = {is_s}; _startS[{idx}] = {oos_s}; _endS[{idx}] = {oos_e};",
-                    f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = 0; _mslS[{idx}] = 0;",
-                ]
-            )
-            w_l_ent_cs = nt.transpile(w.get("selected_long_entry") or rules.get("long_entry"))
-            w_l_ext_cs = nt.transpile(w.get("selected_long_exit") or rules.get("long_exit"))
-            w_s_ent_cs = nt.transpile(w.get("selected_short_entry") or rules.get("short_entry"))
-            w_s_ext_cs = nt.transpile(w.get("selected_short_exit") or rules.get("short_exit"))
-            long_switch_cases.append(
-                f"        case {idx}: longEntrySignal = {w_l_ent_cs}; longExitSignal = {w_l_ext_cs}; break;"
-            )
-            short_switch_cases.append(
-                f"        case {idx}: shortEntrySignal = {w_s_ent_cs}; shortExitSignal = {w_s_ext_cs}; break;"
-            )
-        final_pt, final_sl = _win_pt_sl(wins[-1])
+        if wins_l:
+            cfg_lines.append(f"        _oosStartDateL = {_to_csharp_date(wins_l[0]['oos_start'])};")
+            for idx, w in enumerate(wins_l):
+                is_s = _to_csharp_date(w["is_start"])
+                oos_s = _to_csharp_date(w["oos_start"])
+                oos_e = _to_csharp_date(w["oos_end"])
+                w_pt, w_sl = _win_pt_sl(w)
+                cfg_lines.extend(
+                    [
+                        f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
+                        f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {trail_pct}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = 0; _mslL[{idx}] = 0;",
+                    ]
+                )
+                w_l_ent_cs = nt.transpile(w.get("selected_long_entry") or rules.get("long_entry"))
+                w_l_ext_cs = nt.transpile(w.get("selected_long_exit") or rules.get("long_exit"))
+                long_switch_cases.append(
+                    f"        case {idx}: longEntrySignal = {w_l_ent_cs}; longExitSignal = {w_l_ext_cs}; break;"
+                )
+            final_pt_l, final_sl_l = _win_pt_sl(wins_l[-1])
+        else:
+            final_pt_l, final_sl_l = (pt_usd if use_currency else pt_pct), (sl_usd if use_currency else sl_pct)
+            long_switch_cases.append(f"        case 0: longEntrySignal = {long_entry_cs}; longExitSignal = {long_exit_cs}; break;")
+
+        if wins_s:
+            cfg_lines.append(f"        _oosStartDateS = {_to_csharp_date(wins_s[0]['oos_start'])};")
+            for idx, w in enumerate(wins_s):
+                is_s = _to_csharp_date(w["is_start"])
+                oos_s = _to_csharp_date(w["oos_start"])
+                oos_e = _to_csharp_date(w["oos_end"])
+                w_pt, w_sl = _win_pt_sl(w)
+                cfg_lines.extend(
+                    [
+                        f"        _warmupStartS[{idx}] = {is_s}; _startS[{idx}] = {oos_s}; _endS[{idx}] = {oos_e};",
+                        f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = 0; _mslS[{idx}] = 0;",
+                    ]
+                )
+                w_s_ent_cs = nt.transpile(w.get("selected_short_entry") or rules.get("short_entry"))
+                w_s_ext_cs = nt.transpile(w.get("selected_short_exit") or rules.get("short_exit"))
+                short_switch_cases.append(
+                    f"        case {idx}: shortEntrySignal = {w_s_ent_cs}; shortExitSignal = {w_s_ext_cs}; break;"
+                )
+            final_pt_s, final_sl_s = _win_pt_sl(wins_s[-1])
+        else:
+            final_pt_s, final_sl_s = final_pt_l, final_sl_l
+            short_switch_cases.append(f"        case 0: shortEntrySignal = {short_entry_cs}; shortExitSignal = {short_exit_cs}; break;")
     else:
         base_pt = pt_usd if use_currency else pt_pct
         base_sl = sl_usd if use_currency else sl_pct
@@ -482,8 +506,8 @@ def generate_ninjatrader8_code(
         short_switch_cases.append(
             f"        case 0: shortEntrySignal = {short_entry_cs}; shortExitSignal = {short_exit_cs}; break;"
         )
-        final_pt = base_pt
-        final_sl = base_sl
+        final_pt_l = final_pt_s = base_pt
+        final_sl_l = final_sl_s = base_sl
 
     wf_config_block = "\n".join(cfg_lines)
     long_switch_block = "\n".join(long_switch_cases)
@@ -608,17 +632,17 @@ namespace NinjaTrader.NinjaScript.Strategies
         Slippage = {slip};
         UseWalkForwardSchedule = {"true" if is_wf else "false"};
         OverrideAfterDate = 0;
-        LongTemplateWindowIndex = {last_idx};
-        ShortTemplateWindowIndex = {last_idx};
-        LongProfitTarget = {final_pt};
-        LongStopLoss = {final_sl};
+        LongTemplateWindowIndex = {last_idx_l};
+        ShortTemplateWindowIndex = {last_idx_s};
+        LongProfitTarget = {final_pt_l};
+        LongStopLoss = {final_sl_l};
         LongTrailStop = {trail_pct};
         LongNBars = {nbars};
         LongNBarsProfit = 0;
         LongMonthProfitTarget = 0;
         LongMonthStopLoss = 0;
-        ShortProfitTarget = {final_pt};
-        ShortStopLoss = {final_sl};
+        ShortProfitTarget = {final_pt_s};
+        ShortStopLoss = {final_sl_s};
         ShortTrailStop = {trail_pct};
         ShortNBars = {nbars};
         ShortNBarsProfit = 0;
@@ -634,26 +658,26 @@ namespace NinjaTrader.NinjaScript.Strategies
       else if (State == State.Configure)
       {{
         IsExitOnSessionCloseStrategy = exitOnSessionClose;
-        _warmupStartL = new DateTime[{n_win}];
-        _startL = new DateTime[{n_win}];
-        _endL   = new DateTime[{n_win}];
-        _ptL    = new double[{n_win}];
-        _slL    = new double[{n_win}];
-        _trL    = new double[{n_win}];
-        _nbL    = new int[{n_win}];
-        _nbpL   = new int[{n_win}];
-        _mptL   = new double[{n_win}];
-        _mslL   = new double[{n_win}];
-        _warmupStartS = new DateTime[{n_win}];
-        _startS = new DateTime[{n_win}];
-        _endS   = new DateTime[{n_win}];
-        _ptS    = new double[{n_win}];
-        _slS    = new double[{n_win}];
-        _trS    = new double[{n_win}];
-        _nbS    = new int[{n_win}];
-        _nbpS   = new int[{n_win}];
-        _mptS   = new double[{n_win}];
-        _mslS   = new double[{n_win}];
+        _warmupStartL = new DateTime[{n_win_l}];
+        _startL = new DateTime[{n_win_l}];
+        _endL   = new DateTime[{n_win_l}];
+        _ptL    = new double[{n_win_l}];
+        _slL    = new double[{n_win_l}];
+        _trL    = new double[{n_win_l}];
+        _nbL    = new int[{n_win_l}];
+        _nbpL   = new int[{n_win_l}];
+        _mptL   = new double[{n_win_l}];
+        _mslL   = new double[{n_win_l}];
+        _warmupStartS = new DateTime[{n_win_s}];
+        _startS = new DateTime[{n_win_s}];
+        _endS   = new DateTime[{n_win_s}];
+        _ptS    = new double[{n_win_s}];
+        _slS    = new double[{n_win_s}];
+        _trS    = new double[{n_win_s}];
+        _nbS    = new int[{n_win_s}];
+        _nbpS   = new int[{n_win_s}];
+        _mptS   = new double[{n_win_s}];
+        _mslS   = new double[{n_win_s}];
         _sessionCloseTime = new TimeSpan(15, 30, 0);
 {wf_config_block}
       }}
