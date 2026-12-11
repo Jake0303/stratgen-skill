@@ -345,6 +345,10 @@ class StratGenRouter:
             reserve_blind_holdout_months=reserve_months,
             sl_grid=args.get("sl_grid"),
             pt_grid=args.get("pt_grid"),
+            sl_dollars_grid=args.get("sl_dollars_grid"),
+            pt_dollars_grid=args.get("pt_dollars_grid"),
+            p1_grid=args.get("p1_grid"),
+            p2_grid=args.get("p2_grid"),
             min_ret_dd_override=args.get("min_ret_dd"),
             max_dd_pct_override=args.get("max_dd_pct"),
         )
@@ -371,6 +375,7 @@ class StratGenRouter:
             "wfo_start_date": res["wfo_start_date"],
             "wfo_end_date": res["wfo_end_date"],
             "windows_completed": res["windows_completed"],
+            "risk_mode": res["risk_mode"],
             "blind_holdout": bh,
             "locked_final_params": res["locked_final_params"],
             "global_rules_applied": res["global_rules_applied"],
@@ -458,8 +463,16 @@ class StratGenRouter:
 
         locked_cfg = deepcopy(self.settings)
         locked_params = self.holdout_lock["locked_params"]
-        locked_cfg.stop_loss_pct = locked_params["stop_loss_pct"]
-        locked_cfg.profit_target_pct = locked_params["profit_target_pct"]
+        if locked_params.get("risk_mode") == "currency":
+            locked_cfg.stop_loss_pct = None
+            locked_cfg.profit_target_pct = None
+            locked_cfg.stop_loss_dollars = locked_params.get("stop_loss_dollars")
+            locked_cfg.profit_target_dollars = locked_params.get("profit_target_dollars")
+        else:
+            locked_cfg.stop_loss_dollars = None
+            locked_cfg.profit_target_dollars = None
+            locked_cfg.stop_loss_pct = locked_params.get("stop_loss_pct")
+            locked_cfg.profit_target_pct = locked_params.get("profit_target_pct")
 
         rules = self.holdout_lock["locked_rules"]
         res = run_bar_close_backtest(

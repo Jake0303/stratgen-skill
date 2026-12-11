@@ -1,4 +1,4 @@
-"""Pillar 3 Rolling Walk-Forward Analysis (6-8 yrs) & Pillar 5B Anti-Leakage Blind 6-Month Holdout."""
+"""Pillar 3 Rolling Walk-Forward Analysis (6-8 yrs) with p1/p2 entry & %/$ SL/PT optimization + Pillar 5B Anti-Leakage Holdout."""
 
 from __future__ import annotations
 
@@ -15,6 +15,18 @@ from stratgen_skill.engine.backtester import (
 )
 
 
+def _format_rule_template(expr: Optional[str], p1: Optional[Any], p2: Optional[Any]) -> Optional[str]:
+    """Substitute `{p1}` and `{p2}` placeholders in a rule template (safe no-op if absent)."""
+    if not expr:
+        return expr
+    out = expr
+    if p1 is not None:
+        out = out.replace("{p1}", str(p1))
+    if p2 is not None:
+        out = out.replace("{p2}", str(p2))
+    return out
+
+
 def run_walkforward(
     df: pd.DataFrame,
     symbol: str,
@@ -29,13 +41,19 @@ def run_walkforward(
     reserve_blind_holdout_months: int = 6,
     sl_grid: Optional[List[float]] = None,
     pt_grid: Optional[List[float]] = None,
+    sl_dollars_grid: Optional[List[float]] = None,
+    pt_dollars_grid: Optional[List[float]] = None,
+    p1_grid: Optional[List[Any]] = None,
+    p2_grid: Optional[List[Any]] = None,
     min_ret_dd_override: Optional[float] = None,
     max_dd_pct_override: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
-    Execute Pillar 3 rolling Walk-Forward Analysis over 6-8 years.
-    When `reserve_blind_holdout_months > 0` (default 6), strictly excludes the final
-    N months from WFO so Pillar 5B can run a clean one-shot blind holdout test.
+    Execute Pillar 3 rolling Walk-Forward Analysis.
+    Supports:
+      - Entry indicator parameter ranges `p1_grid` and `p2_grid` (substituting `{p1}` / `{p2}` per IS window)
+      - Dollar Stop Loss / Profit Target grids (`sl_dollars_grid`, `pt_dollars_grid`) OR Percent grids (`sl_grid`, `pt_grid`)
+      - Pillar 5B Anti-Leakage Blind 6-Month Holdout reservation (`reserve_blind_holdout_months`)
     """
     cfg = deepcopy(settings or StratGenSettings())
     df_sorted = df.sort_values("Date").reset_index(drop=True)
@@ -65,10 +83,18 @@ def run_walkforward(
         raise ValueError(f"Insufficient bars ({n}) for Walk-Forward Analysis after holdout split.")
 
     windows = max(2, int(windows))
-    sl_candidates = sl_grid or [1.0, 1.5, 2.0]
-    pt_candidates = pt_grid or [2.0, 3.0, 4.0]
+    use_currency = bool(sl_dollars_grid or pt_dollars_grid)
+    if use_currency:
+        sl_candidates = [float(x) for x in (sl_dollars_grid or [3000.0, 4000.0, 5000.0])]
+        pt_candidates = [float(x) for x in (pt_dollars_grid or [3000.0, 4000.0, 5000.0])]
+    else:
+        sl_candidates = [float(x) for x in (sl_grid or [1.0, 1.5, 2.0])]
+        pt_candidates = [float(x) for x in (pt_grid or [2.0, 3.0, 4.0])]
 
-    # Anchored/rolling window sizing so OOS spans seamlessly across windows
+    p1_candidates: List[Any] = list(p1_grid) if p1_grid else [None]
+    p2_candidates: List[Any] = list(p2_grid) if p2_grid else [None]
+
+    # Rolling window sizing
     oos_len = max(40, int((n * (1.0 - in_sample_ratio)) / windows))
     is_len = max(100, int(oos_len * (in_sample_ratio / max(0.05, 1.0 - in_sample_ratio))))
     if is_len + oos_len * windows > n:
@@ -78,9 +104,11 @@ def run_walkforward(
 
     all_oos_trades: List[TradeRecord] = []
     window_summaries: List[Dict[str, Any]] = []
-    last_best_params: Tuple[float, float] = (
-        cfg.stop_loss_pct or 1.5,
-        cfg.profit_target_pct or 3.0,
+    last_best: Tuple[float, float, Any, Any] = (
+        sl_candidates[0],
+        pt_candidates[0],
+        p1_candidates[0],
+        p2_candidates[0],
     )
 
     for w in range(windows):
@@ -91,54 +119,82 @@ def run_walkforward(
             continue
 
         is_slice = wfo_df.iloc[is_start:oos_start].reset_index(drop=True)
-        # Include warmup bars before OOS start so indicators are warm, then filter trades to OOS dates
         warmup_start = max(0, oos_start - 60)
         oos_slice_with_warmup = wfo_df.iloc[warmup_start:oos_end].reset_index(drop=True)
         oos_start_dt = pd.Timestamp(wfo_df["Date"].iloc[oos_start])
 
         best_score = -1e9
-        best_pair = last_best_params
+        best_tuple = last_best
 
-        for sl in sl_candidates:
-            for pt in pt_candidates:
-                trial_cfg = deepcopy(cfg)
-                trial_cfg.stop_loss_pct = sl
-                trial_cfg.profit_target_pct = pt
-                res = run_bar_close_backtest(
-                    df=is_slice,
-                    symbol=symbol,
-                    long_entry_expr=long_entry_expr,
-                    short_entry_expr=short_entry_expr,
-                    long_exit_expr=long_exit_expr,
-                    short_exit_expr=short_exit_expr,
-                    settings=trial_cfg,
-                    custom_signals=custom_signals,
-                    is_oos=False,
-                )
-                m = res["metrics"]
-                # Favor positive Ret/DD with sufficient trade count
-                score = m["ret_dd"] if m["trades_count"] >= 3 else -999.0
-                if score > best_score:
-                    best_score = score
-                    best_pair = (sl, pt)
+        for p1 in p1_candidates:
+            for p2 in p2_candidates:
+                l_ent = _format_rule_template(long_entry_expr, p1, p2)
+                s_ent = _format_rule_template(short_entry_expr, p1, p2)
+                l_ext = _format_rule_template(long_exit_expr, p1, p2)
+                s_ext = _format_rule_template(short_exit_expr, p1, p2)
 
-        last_best_params = best_pair
+                for sl in sl_candidates:
+                    for pt in pt_candidates:
+                        trial_cfg = deepcopy(cfg)
+                        if use_currency:
+                            trial_cfg.stop_loss_pct = None
+                            trial_cfg.profit_target_pct = None
+                            trial_cfg.stop_loss_dollars = sl
+                            trial_cfg.profit_target_dollars = pt
+                        else:
+                            trial_cfg.stop_loss_dollars = None
+                            trial_cfg.profit_target_dollars = None
+                            trial_cfg.stop_loss_pct = sl
+                            trial_cfg.profit_target_pct = pt
+
+                        res = run_bar_close_backtest(
+                            df=is_slice,
+                            symbol=symbol,
+                            long_entry_expr=l_ent,
+                            short_entry_expr=s_ent,
+                            long_exit_expr=l_ext,
+                            short_exit_expr=s_ext,
+                            settings=trial_cfg,
+                            custom_signals=custom_signals,
+                            is_oos=False,
+                        )
+                        m = res["metrics"]
+                        score = m["ret_dd"] if m["trades_count"] >= 3 else -999.0
+                        if score > best_score:
+                            best_score = score
+                            best_tuple = (sl, pt, p1, p2)
+
+        last_best = best_tuple
+        sel_sl, sel_pt, sel_p1, sel_p2 = best_tuple
+        sel_long_entry = _format_rule_template(long_entry_expr, sel_p1, sel_p2)
+        sel_short_entry = _format_rule_template(short_entry_expr, sel_p1, sel_p2)
+        sel_long_exit = _format_rule_template(long_exit_expr, sel_p1, sel_p2)
+        sel_short_exit = _format_rule_template(short_exit_expr, sel_p1, sel_p2)
+
         oos_cfg = deepcopy(cfg)
-        oos_cfg.stop_loss_pct = best_pair[0]
-        oos_cfg.profit_target_pct = best_pair[1]
+        if use_currency:
+            oos_cfg.stop_loss_pct = None
+            oos_cfg.profit_target_pct = None
+            oos_cfg.stop_loss_dollars = sel_sl
+            oos_cfg.profit_target_dollars = sel_pt
+        else:
+            oos_cfg.stop_loss_dollars = None
+            oos_cfg.profit_target_dollars = None
+            oos_cfg.stop_loss_pct = sel_sl
+            oos_cfg.profit_target_pct = sel_pt
+
         oos_res = run_bar_close_backtest(
             df=oos_slice_with_warmup,
             symbol=symbol,
-            long_entry_expr=long_entry_expr,
-            short_entry_expr=short_entry_expr,
-            long_exit_expr=long_exit_expr,
-            short_exit_expr=short_exit_expr,
+            long_entry_expr=sel_long_entry,
+            short_entry_expr=sel_short_entry,
+            long_exit_expr=sel_long_exit,
+            short_exit_expr=sel_short_exit,
             settings=oos_cfg,
             custom_signals=custom_signals,
             is_oos=True,
         )
 
-        # Keep only trades that entered inside the true OOS period
         win_oos_trades = [
             TradeRecord(**t)
             for t in oos_res["trades"]
@@ -161,8 +217,17 @@ def run_walkforward(
                 "is_end": str(wfo_df["Date"].iloc[oos_start - 1])[:10],
                 "oos_start": oos_start_dt.strftime("%Y-%m-%d"),
                 "oos_end": str(wfo_df["Date"].iloc[oos_end - 1])[:10],
-                "selected_stop_loss_pct": best_pair[0],
-                "selected_profit_target_pct": best_pair[1],
+                "risk_mode": "currency" if use_currency else "percent",
+                "selected_stop_loss_pct": 0.0 if use_currency else sel_sl,
+                "selected_profit_target_pct": 0.0 if use_currency else sel_pt,
+                "selected_stop_loss_dollars": sel_sl if use_currency else 0.0,
+                "selected_profit_target_dollars": sel_pt if use_currency else 0.0,
+                "selected_p1": sel_p1,
+                "selected_p2": sel_p2,
+                "selected_long_entry": sel_long_entry,
+                "selected_short_entry": sel_short_entry,
+                "selected_long_exit": sel_long_exit,
+                "selected_short_exit": sel_short_exit,
                 "oos_trades": win_metrics["trades_count"],
                 "oos_net_profit": win_metrics["net_profit"],
                 "oos_ret_dd": win_metrics["ret_dd"],
@@ -178,28 +243,37 @@ def run_walkforward(
         ),
     )
 
+    fin_sl, fin_pt, fin_p1, fin_p2 = last_best
+    final_rules = {
+        "long_entry": _format_rule_template(long_entry_expr, fin_p1, fin_p2),
+        "short_entry": _format_rule_template(short_entry_expr, fin_p1, fin_p2),
+        "long_exit": _format_rule_template(long_exit_expr, fin_p1, fin_p2),
+        "short_exit": _format_rule_template(short_exit_expr, fin_p1, fin_p2),
+    }
+
     return {
         "symbol": symbol.upper(),
         "pillar": 3,
         "wfo_start_date": str(wfo_df["Date"].iloc[0])[:10],
         "wfo_end_date": str(wfo_df["Date"].iloc[-1])[:10],
         "windows_completed": len(window_summaries),
+        "risk_mode": "currency" if use_currency else "percent",
         "blind_holdout": holdout_info,
         "locked_final_params": {
-            "stop_loss_pct": last_best_params[0],
-            "profit_target_pct": last_best_params[1],
+            "risk_mode": "currency" if use_currency else "percent",
+            "stop_loss_pct": None if use_currency else fin_sl,
+            "profit_target_pct": None if use_currency else fin_pt,
+            "stop_loss_dollars": fin_sl if use_currency else None,
+            "profit_target_dollars": fin_pt if use_currency else None,
+            "p1": fin_p1,
+            "p2": fin_p2,
         },
         "global_rules_applied": {
             "slippage_ticks": cfg.slippage_ticks,
             "round_trip_commission": cfg.round_trip_commission,
             "exit_on_bar_close": cfg.exit_on_bar_close,
         },
-        "rules": {
-            "long_entry": long_entry_expr,
-            "short_entry": short_entry_expr,
-            "long_exit": long_exit_expr,
-            "short_exit": short_exit_expr,
-        },
+        "rules": final_rules,
         "oos_metrics": stitched_metrics,
         "windows": window_summaries,
         "oos_trades": [t.to_dict() for t in all_oos_trades],

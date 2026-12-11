@@ -66,12 +66,10 @@ Offer the user the two graduation paths:
 - **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code, and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).
 - **Path B (6-Month Blind One-Shot Holdout Shortcut):** Run `run_blind_holdout_backtest` **exactly once** on the reserved final 6 months excluded from Pillar 3 using the locked WFO winning parameters (zero re-optimization). If profitable and within drawdown limits, export code and graduate to live trading.
 
-> **Mandatory Code Export Question (Always Ask):** Before or when exporting strategy code in Pillar 5 (or whenever the user asks for code without specifying a platform), **ALWAYS ask the user which platform(s) they want the exported code in**:
-> 1. **NinjaTrader 8 (C# NinjaScript)** — uses canonical StratGenV3 Desktop format (`<sym><tf><side>_<yyyyMMdd_HHmmss_fff>_<6hex>.cs`, HalfOpen Walk-Forward arrays, `UseWalkForwardSchedule`, `OverrideAfterDate`, Monthly PT/SL lockouts, `Calculate.OnBarClose`, `Slippage = 2.0`).
-> 2. **QuantConnect LEAN (Python `QCAlgorithm`)**
-> 3. **TradeStation (EasyLanguage)**
-> 4. **MultiCharts (PowerLanguage)**
-> 5. **Other** (ask which target language/platform they prefer)
+> **Mandatory Code Export Rules (STRICT — Never Hand-Write Strategy Code):**
+> 1. **Always Ask Target Platform:** Before generating code (unless the user already named a platform), **ALWAYS ask** whether they want the exported code in **NinjaTrader 8 (C#)**, **QuantConnect LEAN (Python `QCAlgorithm`)**, **TradeStation (EasyLanguage)**, **MultiCharts (PowerLanguage)**, or **Other**.
+> 2. **Strict Verbatim Output:** **NEVER hand-write, paraphrase, simplify, or reformat NinjaScript, EasyLanguage, PowerLanguage, or QuantConnect Python code yourself.** Always call `generate_ninjatrader_code`, `generate_python_code`, `generate_tradestation_code`, or `generate_multicharts_code` and return/save the exact `code` string and canonical `filename` (e.g., `nq1440LS_YYYYMMDD_HHMMSS_fff_xxxxxx.cs`) **verbatim** so StratGenV3 Desktop format (`Boundary Mode : HalfOpen`, `UseWalkForwardSchedule`, `OverrideAfterDate`, `switch (_activeLong)` / `switch (_activeShort)`, `useCurrency`/`usePerc`, Monthly PT/SL lockouts, `Calculate.OnBarClose`, `Slippage = 2.0`) is preserved 100%.
+> 3. **Walk-Forward Parameter Grids:** When running Pillar 3 (`run_walkforward_analysis`), pass `p1_grid` / `p2_grid` (with `{p1}` / `{p2}` in the entry rule templates) and `sl_dollars_grid` / `pt_dollars_grid` (or `sl_grid` / `pt_grid` for %) so every OOS window `[L0]..[Ln]` optimizes its own entry parameters and risk exits just like StratGenV3 Desktop.
 
 ---
 

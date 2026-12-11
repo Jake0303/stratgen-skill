@@ -110,3 +110,41 @@ def test_backtest_and_walkforward_codegen_four_platforms(tmp_path: Path):
     assert nt_bt["mode"] == "backtest"
     assert nt_bt["walkforward_windows_embedded"] == 0
     assert "UseWalkForwardSchedule = false;" in nt_bt["code"]
+
+
+def test_wfo_p1_p2_and_dollar_grids_exact_nq1440ls_parity(tmp_path: Path):
+    import re
+
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "NQ",
+            "years": 6.0,
+            "windows": 3,
+            "in_sample_ratio": 0.50,
+            "reserve_blind_holdout_months": 0,
+            "long_entry_expression": "Open > EMA({p1}) + {p2} * ATR({p1})",
+            "short_entry_expression": "High > EMA({p1}) + {p2} * ATR({p1})",
+            "p1_grid": [10, 20, 30],
+            "p2_grid": [0.5, 1.5],
+            "sl_dollars_grid": [3000, 4000, 5000],
+            "pt_dollars_grid": [3000, 4000, 5000],
+        },
+    )
+    assert wf["status"] == "success"
+    assert wf["risk_mode"] == "currency"
+    assert wf["windows"][0]["selected_p1"] in (10, 20, 30)
+    assert wf["windows"][0]["selected_p2"] in (0.5, 1.5)
+    assert wf["windows"][0]["selected_stop_loss_dollars"] in (3000.0, 4000.0, 5000.0)
+    assert "{p1}" not in wf["windows"][0]["selected_long_entry"]
+
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt["status"] == "success"
+    assert re.match(r"^nq1440LS_\d{8}_\d{6}_\d{3}_[0-9a-f]{6}\.cs$", nt["filename"])
+    assert "private const bool usePerc = false;" in nt["code"]
+    assert "private const bool useCurrency = true;" in nt["code"]
+    assert "switch (_activeLong)" in nt["code"]
+    assert "switch (_activeShort)" in nt["code"]
+    assert "Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0])" in nt["code"]
+    assert "case 0:" in nt["code"] and "case 1:" in nt["code"]

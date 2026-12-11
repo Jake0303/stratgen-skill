@@ -315,10 +315,20 @@ def generate_ninjatrader8_code(
 
     sl_pct = float(settings.stop_loss_pct or 0.0)
     pt_pct = float(settings.profit_target_pct or 0.0)
+    sl_usd = float(settings.stop_loss_dollars or 0.0)
+    pt_usd = float(settings.profit_target_dollars or 0.0)
     trail_pct = float(settings.trailing_stop_pct or 0.0)
     nbars = int(settings.max_hold_bars or 0)
     slip = float(settings.slippage_ticks)
     is_wf = mode.lower() == "walkforward" or bool(wfo_windows)
+
+    wins = list(wfo_windows or []) if is_wf else []
+    use_currency = (
+        any(w.get("risk_mode") == "currency" for w in wins)
+        if wins
+        else (sl_usd > 0.0 or pt_usd > 0.0)
+    )
+    use_perc = not use_currency
 
     nt = _RuleTranspiler("ninjatrader")
     long_entry_raw = rules.get("long_entry") or "false"
@@ -331,9 +341,13 @@ def generate_ninjatrader8_code(
     long_exit_cs = nt.transpile(rules.get("long_exit"))
     short_exit_cs = nt.transpile(rules.get("short_exit"))
 
-    wins = list(wfo_windows or []) if is_wf else []
     n_win = max(1, len(wins))
     last_idx = n_win - 1
+
+    def _win_pt_sl(w: Dict[str, Any]):
+        if use_currency:
+            return float(w.get("selected_profit_target_dollars", pt_usd)), float(w.get("selected_stop_loss_dollars", sl_usd))
+        return float(w.get("selected_profit_target_pct", pt_pct)), float(w.get("selected_stop_loss_pct", sl_pct))
 
     # Header comment block matching StratGenV3 Desktop format
     wf_comment_lines = [
@@ -347,26 +361,34 @@ def generate_ninjatrader8_code(
         wf_comment_lines.append("/* Walk-Forward Windows (Long):")
         wf_comment_lines.append("* Boundary Mode : HalfOpen")
         for idx, w in enumerate(wins):
+            w_pt, w_sl = _win_pt_sl(w)
+            w_l_ent = w.get("selected_long_entry") or long_entry_raw
+            w_l_ext = w.get("selected_long_exit") or long_exit_raw
             wf_comment_lines.append(
                 f"*  [L{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
-                f"entry: {long_entry_raw}  exit: {long_exit_raw}  "
-                f"PT:{w['selected_profit_target_pct']} SL:{w['selected_stop_loss_pct']} TR:{trail_pct} "
+                f"entry: {w_l_ent}  exit: {w_l_ext}  "
+                f"PT:{w_pt:g} SL:{w_sl:g} TR:{trail_pct:g} "
                 f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
             )
         if side_tag in ("S", "LS"):
             wf_comment_lines.append("* Walk-Forward Windows (Short):")
             for idx, w in enumerate(wins):
+                w_pt, w_sl = _win_pt_sl(w)
+                w_s_ent = w.get("selected_short_entry") or short_entry_raw
+                w_s_ext = w.get("selected_short_exit") or short_exit_raw
                 wf_comment_lines.append(
                     f"*  [S{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
-                    f"entry: {short_entry_raw}  exit: {short_exit_raw}  "
-                    f"PT:{w['selected_profit_target_pct']} SL:{w['selected_stop_loss_pct']} TR:{trail_pct} "
+                    f"entry: {w_s_ent}  exit: {w_s_ext}  "
+                    f"PT:{w_pt:g} SL:{w_sl:g} TR:{trail_pct:g} "
                     f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
                 )
         wf_comment_lines.append("*/")
     header_comments = "\n".join(wf_comment_lines)
 
-    # Materialize HalfOpen Walk-Forward arrays in State.Configure
+    # Materialize HalfOpen Walk-Forward arrays in State.Configure + per-window switch cases
     cfg_lines: List[str] = []
+    long_switch_cases: List[str] = []
+    short_switch_cases: List[str] = []
     if is_wf and wins:
         first_oos = _to_csharp_date(wins[0]["oos_start"])
         cfg_lines.append(f"        _oosStartDateL = {first_oos};")
@@ -375,8 +397,7 @@ def generate_ninjatrader8_code(
             is_s = _to_csharp_date(w["is_start"])
             oos_s = _to_csharp_date(w["oos_start"])
             oos_e = _to_csharp_date(w["oos_end"])
-            w_pt = float(w["selected_profit_target_pct"])
-            w_sl = float(w["selected_stop_loss_pct"])
+            w_pt, w_sl = _win_pt_sl(w)
             cfg_lines.extend(
                 [
                     f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
@@ -385,21 +406,40 @@ def generate_ninjatrader8_code(
                     f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = 0; _mslS[{idx}] = 0;",
                 ]
             )
-        final_pt = float(wins[-1]["selected_profit_target_pct"])
-        final_sl = float(wins[-1]["selected_stop_loss_pct"])
+            w_l_ent_cs = nt.transpile(w.get("selected_long_entry") or rules.get("long_entry"))
+            w_l_ext_cs = nt.transpile(w.get("selected_long_exit") or rules.get("long_exit"))
+            w_s_ent_cs = nt.transpile(w.get("selected_short_entry") or rules.get("short_entry"))
+            w_s_ext_cs = nt.transpile(w.get("selected_short_exit") or rules.get("short_exit"))
+            long_switch_cases.append(
+                f"        case {idx}: longEntrySignal = {w_l_ent_cs}; longExitSignal = {w_l_ext_cs}; break;"
+            )
+            short_switch_cases.append(
+                f"        case {idx}: shortEntrySignal = {w_s_ent_cs}; shortExitSignal = {w_s_ext_cs}; break;"
+            )
+        final_pt, final_sl = _win_pt_sl(wins[-1])
     else:
+        base_pt = pt_usd if use_currency else pt_pct
+        base_sl = sl_usd if use_currency else sl_pct
         cfg_lines.extend(
             [
                 "        _warmupStartL[0] = new DateTime(2010, 1, 1); _startL[0] = new DateTime(2010, 1, 1); _endL[0] = new DateTime(2099, 12, 31);",
-                f"        _ptL[0] = {pt_pct}; _slL[0] = {sl_pct}; _trL[0] = {trail_pct}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = 0; _mslL[0] = 0;",
+                f"        _ptL[0] = {base_pt}; _slL[0] = {base_sl}; _trL[0] = {trail_pct}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = 0; _mslL[0] = 0;",
                 "        _warmupStartS[0] = new DateTime(2010, 1, 1); _startS[0] = new DateTime(2010, 1, 1); _endS[0] = new DateTime(2099, 12, 31);",
-                f"        _ptS[0] = {pt_pct}; _slS[0] = {sl_pct}; _trS[0] = {trail_pct}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = 0; _mslS[0] = 0;",
+                f"        _ptS[0] = {base_pt}; _slS[0] = {base_sl}; _trS[0] = {trail_pct}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = 0; _mslS[0] = 0;",
             ]
         )
-        final_pt = pt_pct
-        final_sl = sl_pct
+        long_switch_cases.append(
+            f"        case 0: longEntrySignal = {long_entry_cs}; longExitSignal = {long_exit_cs}; break;"
+        )
+        short_switch_cases.append(
+            f"        case 0: shortEntrySignal = {short_entry_cs}; shortExitSignal = {short_exit_cs}; break;"
+        )
+        final_pt = base_pt
+        final_sl = base_sl
 
     wf_config_block = "\n".join(cfg_lines)
+    long_switch_block = "\n".join(long_switch_cases)
+    short_switch_block = "\n".join(short_switch_cases)
 
     code = f"""#region Using declarations
 using System;
@@ -427,8 +467,8 @@ namespace NinjaTrader.NinjaScript.Strategies
     private TimeSpan _sessionCloseTime;
     private const string wfBoundaryMode = "HalfOpen";
     private const bool wfBoundaryHalfOpen = true;
-    private const bool usePerc = true;
-    private const bool useCurrency = false;
+    private const bool usePerc = {"true" if use_perc else "false"};
+    private const bool useCurrency = {"true" if use_currency else "false"};
     private const bool exitOnSessionClose = false;
     private const bool enableReversals = false;
     private bool _periodLockedLong;
@@ -632,20 +672,29 @@ namespace NinjaTrader.NinjaScript.Strategies
       if (actMptS > 0 && _periodRealizedShort >= actMptS) _periodLockedShort = true;
       if (actMslS > 0 && _periodRealizedShort <= -actMslS) _periodLockedShort = true;
 
-      bool longEntrySignal = {long_entry_cs};
-      bool shortEntrySignal = {short_entry_cs};
-      bool longExitSignal = {long_exit_cs};
-      bool shortExitSignal = {short_exit_cs};
+      bool longEntrySignal = false, longExitSignal = false;
+      bool shortEntrySignal = false, shortExitSignal = false;
+
+      switch (_activeLong)
+      {{
+{long_switch_block}
+      }}
+
+      switch (_activeShort)
+      {{
+{short_switch_block}
+      }}
 
       // Global Rule: Evaluate PT, SL, Trail, NBars, and Signal Exits strictly ON BAR CLOSE
       if (Position.MarketPosition == MarketPosition.Long)
       {{
         if (Close[0] > _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
+        double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
         double trailDd = _peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actSlL > 0 && pct <= -actSlL) {{ ExitLong("SL_BarClose"); return; }}
-        if (actPtL > 0 && pct >= actPtL) {{ ExitLong("PT_BarClose"); return; }}
+        if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose"); return; }}
+        if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose"); return; }}
         if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose"); return; }}
         if (actNbL > 0 && barsHeld >= actNbL) {{ ExitLong("NBars_BarClose"); return; }}
         if (longExitSignal) {{ ExitLong("SignalExit_BarClose"); return; }}
@@ -655,10 +704,11 @@ namespace NinjaTrader.NinjaScript.Strategies
       {{
         if (Close[0] < _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
+        double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
         double trailDd = _peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actSlS > 0 && pct <= -actSlS) {{ ExitShort("SL_BarClose"); return; }}
-        if (actPtS > 0 && pct >= actPtS) {{ ExitShort("PT_BarClose"); return; }}
+        if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose"); return; }}
+        if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose"); return; }}
         if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose"); return; }}
         if (actNbS > 0 && barsHeld >= actNbS) {{ ExitShort("NBars_BarClose"); return; }}
         if (shortExitSignal) {{ ExitShort("SignalExit_BarClose"); return; }}
