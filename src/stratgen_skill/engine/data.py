@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import urllib.parse
@@ -59,6 +60,22 @@ FREE_DATA_SOURCES_GUIDE: Dict[str, Any] = {
             "assets": "Spot Crypto pairs (BTCUSDT, ETHUSDT, SOLUSDT, etc.) via public Binance Vision API",
             "timeframes": "1m, 5m, 15m, 30m, 1h, 4h, Daily",
             "api_key_required": False,
+        },
+        {
+            "tool": "fetch_alpaca_data",
+            "assets": "Nasdaq & NYSE US Stocks/ETFs (SPY, QQQ, AAPL, NVDA, TSLA, etc.) back to 2016",
+            "timeframes": "1m, 5m, 15m, 1h, Daily",
+            "api_key_required": True,
+            "env_vars": ["APCA_API_KEY_ID", "APCA_API_SECRET_KEY"],
+            "note": "Free Alpaca paper account API key (zero deposit required).",
+        },
+        {
+            "tool": "fetch_databento_data",
+            "assets": "Institutional continuous CME Futures (NQ.c.0, ES.c.0, YM.c.0, RTY.c.0, CL.c.0, GC.c.0) on GLBX.MDP3",
+            "timeframes": "1m, 1h, Daily",
+            "api_key_required": True,
+            "env_vars": ["DATABENTO_API_KEY"],
+            "note": "Uses user's own Databento API key ($125 free starter credit covers years of 1m CME OHLCV).",
         },
     ],
     "cloud_pro_moat": {
@@ -481,3 +498,199 @@ class DataRegistry:
             ]
         )
         return self._store_dataframe(df, sym, tf_norm, "binance_vision", pair)
+
+    def fetch_alpaca_data(
+        self,
+        symbol: str,
+        timeframe: str = "1m",
+        start_date: str = "2024-01-01",
+        end_date: Optional[str] = None,
+        feed: str = "iex",
+        api_key: Optional[str] = None,
+        api_secret: Optional[str] = None,
+        max_pages: int = 25,
+    ) -> Dict[str, Any]:
+        """
+        Fetch real Nasdaq/NYSE 1m/5m/15m/1h/Daily OHLCV bars back to 2016 via user's free Alpaca API key.
+        Reads `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` from environment if not passed directly.
+        """
+        key = (api_key or os.environ.get("APCA_API_KEY_ID", "")).strip()
+        secret = (api_secret or os.environ.get("APCA_API_SECRET_KEY", "")).strip()
+        if not key or not secret:
+            raise ValueError(
+                "Alpaca API credentials required. Set APCA_API_KEY_ID and APCA_API_SECRET_KEY "
+                "environment variables (free Alpaca paper account, no deposit required)."
+            )
+
+        sym = symbol.strip().upper()
+        tf_map = {
+            "1m": ("1Min", "1m"),
+            "5m": ("5Min", "5m"),
+            "15m": ("15Min", "15m"),
+            "30m": ("30Min", "30m"),
+            "1h": ("1Hour", "1h"),
+            "60m": ("1Hour", "1h"),
+            "daily": ("1Day", "Daily"),
+            "1d": ("1Day", "Daily"),
+            "1440m": ("1Day", "Daily"),
+        }
+        alpaca_tf, tf_norm = tf_map.get(timeframe.strip().lower(), ("1Min", "1m"))
+        start_iso = f"{start_date[:10]}T00:00:00Z"
+        end_iso = f"{end_date[:10]}T23:59:59Z" if end_date else None
+
+        all_rows: List[Dict[str, Any]] = []
+        page_token: Optional[str] = None
+        pages = 0
+
+        while pages < max(1, int(max_pages)):
+            params = {
+                "timeframe": alpaca_tf,
+                "start": start_iso,
+                "limit": "10000",
+                "adjustment": "split",
+                "feed": feed.strip().lower() or "iex",
+            }
+            if end_iso:
+                params["end"] = end_iso
+            if page_token:
+                params["page_token"] = page_token
+
+            url = f"https://data.alpaca.markets/v2/stocks/{urllib.parse.quote(sym)}/bars?{urllib.parse.urlencode(params)}"
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "APCA-API-KEY-ID": key,
+                    "APCA-API-SECRET-KEY": secret,
+                    "User-Agent": "StratGenSkill/0.4",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+
+            bars = payload.get("bars") or []
+            for b in bars:
+                all_rows.append(
+                    {
+                        "Date": b["t"],
+                        "Open": float(b["o"]),
+                        "High": float(b["h"]),
+                        "Low": float(b["l"]),
+                        "Close": float(b["c"]),
+                        "Volume": float(b.get("v", 0.0)),
+                    }
+                )
+
+            page_token = payload.get("next_page_token")
+            pages += 1
+            if not page_token:
+                break
+
+        if not all_rows:
+            raise ValueError(f"Alpaca returned no {tf_norm} bars for '{sym}' ({start_date}..{end_date or 'now'}).")
+
+        df = pd.DataFrame(all_rows)
+        return self._store_dataframe(df, sym, tf_norm, f"alpaca_{feed.lower()}", sym)
+
+    def fetch_databento_data(
+        self,
+        symbol: str = "NQ",
+        timeframe: str = "1m",
+        start_date: str = "2024-01-01",
+        end_date: Optional[str] = None,
+        dataset: str = "GLBX.MDP3",
+        databento_symbol: Optional[str] = None,
+        stype_in: str = "continuous",
+        api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Fetch institutional 1m/1h/Daily CME futures OHLCV via user's own Databento API key ($125 free starter credit).
+        Reads `DATABENTO_API_KEY` from environment if not passed directly.
+        """
+        key = (api_key or os.environ.get("DATABENTO_API_KEY", "")).strip()
+        if not key:
+            raise ValueError(
+                "Databento API key required. Set DATABENTO_API_KEY environment variable "
+                "(new Databento accounts include $125 in free historical data credits)."
+            )
+
+        sym = symbol.strip().upper()
+        db_sym = (databento_symbol or (f"{sym}.c.0" if stype_in == "continuous" and "." not in sym else sym)).strip()
+
+        schema_map = {
+            "1m": ("ohlcv-1m", "1m"),
+            "1h": ("ohlcv-1h", "1h"),
+            "60m": ("ohlcv-1h", "1h"),
+            "daily": ("ohlcv-1d", "Daily"),
+            "1d": ("ohlcv-1d", "Daily"),
+            "1440m": ("ohlcv-1d", "Daily"),
+        }
+        schema, tf_norm = schema_map.get(timeframe.strip().lower(), ("ohlcv-1m", "1m"))
+        end_str = end_date or pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")
+
+        # Prefer official databento SDK if installed
+        try:
+            import databento as db  # type: ignore
+
+            client = db.Historical(key)
+            data = client.timeseries.get_range(
+                dataset=dataset,
+                symbols=[db_sym],
+                stype_in=stype_in,
+                schema=schema,
+                start=start_date,
+                end=end_str,
+            )
+            raw = data.to_df().reset_index()
+            date_col = "ts_event" if "ts_event" in raw.columns else raw.columns[0]
+            df = pd.DataFrame(
+                {
+                    "Date": raw[date_col],
+                    "Open": raw["open"].astype(float),
+                    "High": raw["high"].astype(float),
+                    "Low": raw["low"].astype(float),
+                    "Close": raw["close"].astype(float),
+                    "Volume": raw["volume"].astype(float) if "volume" in raw.columns else 0.0,
+                }
+            )
+            return self._store_dataframe(df, sym, tf_norm, f"databento_{dataset}", db_sym)
+        except ImportError:
+            pass
+
+        # Zero-dependency stdlib fallback: Databento Historical HTTP API (CSV encoding)
+        params = {
+            "dataset": dataset,
+            "symbols": db_sym,
+            "stype_in": stype_in,
+            "schema": schema,
+            "start": start_date,
+            "end": end_str,
+            "encoding": "csv",
+            "pretty_px": "true",
+            "pretty_ts": "true",
+        }
+        url = f"https://hist.databento.com/v0/timeseries.get_range?{urllib.parse.urlencode(params)}"
+        auth_token = base64.b64encode(f"{key}:".encode("utf-8")).decode("ascii")
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Basic {auth_token}",
+                "User-Agent": "StratGenSkill/0.4",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = pd.read_csv(resp)
+
+        if raw.empty:
+            raise ValueError(f"Databento returned no {schema} bars for '{db_sym}' on {dataset}.")
+        date_col = "ts_event" if "ts_event" in raw.columns else raw.columns[0]
+        df = pd.DataFrame(
+            {
+                "Date": raw[date_col],
+                "Open": pd.to_numeric(raw["open"], errors="coerce"),
+                "High": pd.to_numeric(raw["high"], errors="coerce"),
+                "Low": pd.to_numeric(raw["low"], errors="coerce"),
+                "Close": pd.to_numeric(raw["close"], errors="coerce"),
+                "Volume": pd.to_numeric(raw["volume"], errors="coerce") if "volume" in raw.columns else 0.0,
+            }
+        )
+        return self._store_dataframe(df, sym, tf_norm, f"databento_{dataset}", db_sym)

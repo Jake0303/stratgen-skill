@@ -168,6 +168,30 @@ class StratGenRouter:
             limit=int(args.get("limit", 1000)),
         )
 
+    def _tool_fetch_alpaca_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_alpaca_data(
+            symbol=args["symbol"],
+            timeframe=args.get("timeframe", "1m"),
+            start_date=args.get("start_date", "2024-01-01"),
+            end_date=args.get("end_date"),
+            feed=args.get("feed", "iex"),
+            api_key=args.get("api_key"),
+            api_secret=args.get("api_secret"),
+            max_pages=int(args.get("max_pages", 25)),
+        )
+
+    def _tool_fetch_databento_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_databento_data(
+            symbol=args.get("symbol", "NQ"),
+            timeframe=args.get("timeframe", "1m"),
+            start_date=args.get("start_date", "2024-01-01"),
+            end_date=args.get("end_date"),
+            dataset=args.get("dataset", "GLBX.MDP3"),
+            databento_symbol=args.get("databento_symbol"),
+            stype_in=args.get("stype_in", "continuous"),
+            api_key=args.get("api_key"),
+        )
+
     def _tool_set_active_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
         self.settings.active_entry_signals = list(args.get("entry_signals", []))
         self.settings.active_exit_signals = list(args.get("exit_signals", []))

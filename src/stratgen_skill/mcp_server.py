@@ -97,6 +97,40 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     },
     {
         "profile": "discovery",
+        "name": "fetch_alpaca_data",
+        "description": "Pillar 1 (BYO Free Key): Fetch real 1m/5m/15m/1h/Daily Nasdaq & NYSE stock/ETF bars back to 2016 using user's free Alpaca paper API key (APCA_API_KEY_ID & APCA_API_SECRET_KEY).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string"},
+                "timeframe": {"type": "string", "enum": ["1m", "5m", "15m", "30m", "1h", "Daily"], "default": "1m"},
+                "start_date": {"type": "string", "default": "2024-01-01"},
+                "end_date": {"type": "string"},
+                "feed": {"type": "string", "enum": ["iex", "sip"], "default": "iex"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
+        "name": "fetch_databento_data",
+        "description": "Pillar 1 (BYO Key / $125 Free Credit): Fetch institutional 1m/1h/Daily continuous CME futures (NQ.c.0, ES.c.0, CL.c.0, GC.c.0 on GLBX.MDP3) using user's own DATABENTO_API_KEY.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "default": "NQ"},
+                "timeframe": {"type": "string", "enum": ["1m", "1h", "Daily"], "default": "1m"},
+                "start_date": {"type": "string", "default": "2024-01-01"},
+                "end_date": {"type": "string"},
+                "dataset": {"type": "string", "default": "GLBX.MDP3"},
+                "databento_symbol": {"type": "string"},
+                "stype_in": {"type": "string", "default": "continuous"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
+        "profile": "discovery",
         "name": "get_stratgen_settings",
         "description": "Inspect active Global Execution Rules (2 ticks slippage, $4 RT commission, exit on bar close) and 5-Pillar thresholds.",
         "inputSchema": {"type": "object", "properties": {}},

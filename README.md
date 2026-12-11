@@ -85,6 +85,8 @@ Free users can pull real historical bars on demand (zero API keys required) or i
 | **`fetch_yahoo_data`** | Futures proxies (`NQ=F`, `ES=F`, `CL=F`, `GC=F`), Equities/ETFs (`SPY`, `QQQ`, `AAPL`), Crypto (`BTC-USD`) | Daily (10–20+ yrs), `1h` (up to 730 days) | Zero API key (uses `yfinance` if installed, else built-in HTTP fallback) |
 | **`fetch_stooq_data`** | Multi-decade US Equities, ETFs & Indices (`spy.us`, `qqq.us`, `^spx`, `^ndx`, `xauusd`) | Daily (10–30+ yrs) | Zero API key, stdlib HTTP |
 | **`fetch_binance_crypto_data`** | Spot Crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, etc.) | `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `Daily` | Zero API key (Binance public Vision API) |
+| **`fetch_alpaca_data`** | **Nasdaq & NYSE Stocks/ETFs** (`SPY`, `QQQ`, `AAPL`, `NVDA`, etc.) back to 2016 | `1m`, `5m`, `15m`, `1h`, `Daily` | BYO free Alpaca paper key (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`) |
+| **`fetch_databento_data`** | **Continuous CME Futures** (`NQ.c.0`, `ES.c.0`, `CL.c.0`, `GC.c.0` on `GLBX.MDP3`) | `1m`, `1h`, `Daily` | BYO `DATABENTO_API_KEY` (\$125 free starter credit covers years of 1m CME data) |
 | **`import_csv_data`** | Any symbol (NinjaTrader, TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
 | **StratGen Cloud Pro** | **Clean, continuous, back-adjusted multi-year intraday & daily CME Futures & Equities** | `1m`, `5m`, `15m`, `1h`, `Daily` | `stratgen-skill login` (Tensor v2 + Cloud Persistence) |
 
