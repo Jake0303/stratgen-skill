@@ -4,6 +4,8 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-green.svg)](pyproject.toml)
 [![MCP Compatible](https://img.shields.io/badge/MCP-Gemini%20%7C%20Claude%20%7C%20OpenAI-purple.svg)](#quick-start-zero-desktop-install)
 
+I've had successes and failures algo trading, this skill is a culmination of those mistakes to help you not make them again!
+
 **StratGen Skill** is a portable, dynamic AI quantitative trading skill and MCP server for **Gemini (Antigravity / Gemini CLI)**, **Claude (Claude Code / Claude Desktop / Claude.ai)**, and **OpenAI (Codex CLI / ChatGPT / Agents SDK)**.
 
 Run institutional-grade strategy research with **zero Desktop install**:
