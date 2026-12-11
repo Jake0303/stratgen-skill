@@ -11,10 +11,60 @@ from __future__ import annotations
 
 import ast
 import re
+import uuid
+from datetime import datetime
 from typing import Dict, Any, List, Optional
 
 from stratgen_skill.config import StratGenSettings, get_instrument_spec
 from stratgen_skill.engine.indicators import validate_rule_expression
+
+
+def _timeframe_to_minutes_tag(timeframe: str) -> str:
+    tf = (timeframe or "Daily").strip().lower()
+    if tf in ("daily", "1d", "1440", "1440m", "daily (1440m)"):
+        return "1440"
+    m = re.match(r"^(\d+)\s*h$", tf)
+    if m:
+        return str(int(m.group(1)) * 60)
+    m = re.match(r"^(\d+)\s*m?$", tf)
+    if m:
+        return m.group(1)
+    return "1440"
+
+
+def _side_tag(rules: Dict[str, Optional[str]]) -> str:
+    has_l = bool(rules.get("long_entry"))
+    has_s = bool(rules.get("short_entry"))
+    if has_l and has_s:
+        return "LS"
+    if has_s:
+        return "S"
+    return "L"
+
+
+def build_canonical_strategy_name(
+    symbol: str,
+    timeframe: str,
+    rules: Dict[str, Optional[str]],
+    custom_name: Optional[str] = None,
+) -> str:
+    """
+    Build StratGenV3 Desktop canonical strategy name:
+      <symbol_lower><tf_minutes><side>_<yyyyMMdd_HHmmss_fff>_<6hex>
+    Example: nq1440LS_20261210_151806_711_076b6c
+    """
+    if custom_name and re.match(r"^[A-Za-z][A-Za-z0-9_]*_\d{8}_\d{6}_\d{3}_[0-9a-fA-F]{6}$", custom_name.strip()):
+        return custom_name.strip()
+    now = datetime.now()
+    ts = now.strftime("%Y%m%d_%H%M%S_") + f"{now.microsecond // 1000:03d}"
+    short_hex = uuid.uuid4().hex[:6]
+    if custom_name and custom_name.strip():
+        prefix = _safe_identifier(custom_name.strip())
+    else:
+        sym = re.sub(r"[^a-z0-9]", "", symbol.strip().lower()) or "sym"
+        tf_tag = _timeframe_to_minutes_tag(timeframe)
+        prefix = f"{sym}{tf_tag}{_side_tag(rules)}"
+    return f"{prefix}_{ts}_{short_hex}"
 
 
 def _safe_identifier(name: str, default: str = "StratGenStrategy") -> str:
@@ -244,154 +294,394 @@ def transpile_rule_for_platform(expr: Optional[str], platform: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 1. NinjaTrader 8 (C# NinjaScript) — Backtest & Walk-Forward
+# 1. NinjaTrader 8 (C# NinjaScript) — StratGenV3 Desktop Exact Format
 # ---------------------------------------------------------------------------
 
 def generate_ninjatrader8_code(
-    strategy_name: str,
+    strategy_name: Optional[str],
     symbol: str,
     rules: Dict[str, Optional[str]],
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    timeframe: str = "Daily",
 ) -> Dict[str, Any]:
-    cls = _safe_identifier(strategy_name)
-    sl_pct = settings.stop_loss_pct or 1.5
-    pt_pct = settings.profit_target_pct or 3.0
-    trail_pct = settings.trailing_stop_pct
-    slip = int(round(settings.slippage_ticks))
+    cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
+    tf_tag = _timeframe_to_minutes_tag(timeframe)
+    data_tag = f"{symbol.strip().lower()}{tf_tag}"
+    side_tag = _side_tag(rules)
+    side_label = "Both" if side_tag == "LS" else ("Short" if side_tag == "S" else "Long")
+    date_created = datetime.now().strftime("%m/%d/%Y")
+
+    sl_pct = float(settings.stop_loss_pct or 0.0)
+    pt_pct = float(settings.profit_target_pct or 0.0)
+    trail_pct = float(settings.trailing_stop_pct or 0.0)
+    nbars = int(settings.max_hold_bars or 0)
+    slip = float(settings.slippage_ticks)
     is_wf = mode.lower() == "walkforward" or bool(wfo_windows)
 
     nt = _RuleTranspiler("ninjatrader")
+    long_entry_raw = rules.get("long_entry") or "false"
+    short_entry_raw = rules.get("short_entry") or "false"
+    long_exit_raw = rules.get("long_exit") or "false"
+    short_exit_raw = rules.get("short_exit") or "false"
+
     long_entry_cs = nt.transpile(rules.get("long_entry"))
     short_entry_cs = nt.transpile(rules.get("short_entry"))
     long_exit_cs = nt.transpile(rules.get("long_exit"))
     short_exit_cs = nt.transpile(rules.get("short_exit"))
 
-    wf_block = ""
-    if is_wf and wfo_windows:
-        lines = [
-            "        private void ResolveWalkForwardParams(out double activeSlPct, out double activePtPct)",
-            "        {",
-            "            activeSlPct = StopLossPct;",
-            "            activePtPct = ProfitTargetPct;",
-        ]
-        for idx, w in enumerate(wfo_windows):
-            kw = "if" if idx == 0 else "else if"
-            s_dt = _to_csharp_date(w["oos_start"])
-            e_dt = _to_csharp_date(w["oos_end"])
-            lines.append(
-                f"            {kw} (Time[0] >= {s_dt} && Time[0] <= {e_dt}) "
-                f"{{ activeSlPct = {w['selected_stop_loss_pct']}; activePtPct = {w['selected_profit_target_pct']}; }}"
-            )
-        lines.append("        }")
-        wf_block = "\n" + "\n".join(lines) + "\n"
-        param_call = "            ResolveWalkForwardParams(out double activeSlPct, out double activePtPct);"
-    else:
-        param_call = "            double activeSlPct = StopLossPct;\n            double activePtPct = ProfitTargetPct;"
+    wins = list(wfo_windows or []) if is_wf else []
+    n_win = max(1, len(wins))
+    last_idx = n_win - 1
 
-    trail_code_long = (
-        f"\n                double trailDd = (peakFavPrice - Close[0]) / peakFavPrice * 100.0;\n"
-        f"                if (trailDd >= {trail_pct}) {{ ExitLong(\"Trail_BarClose\"); return; }}"
-        if trail_pct is not None
-        else ""
-    )
-    trail_code_short = (
-        f"\n                double trailDd = (Close[0] - peakFavPrice) / peakFavPrice * 100.0;\n"
-        f"                if (trailDd >= {trail_pct}) {{ ExitShort(\"Trail_BarClose\"); return; }}"
-        if trail_pct is not None
-        else ""
-    )
+    # Header comment block matching StratGenV3 Desktop format
+    wf_comment_lines = [
+        f"/* Strategy Name : {cls}",
+        f"* Data : {data_tag}",
+        f"* Side : {side_label} ({'WalkForward windows' if is_wf else 'Backtest'})",
+        f"* Date Created : {date_created}",
+        "*/",
+    ]
+    if is_wf and wins:
+        wf_comment_lines.append("/* Walk-Forward Windows (Long):")
+        wf_comment_lines.append("* Boundary Mode : HalfOpen")
+        for idx, w in enumerate(wins):
+            wf_comment_lines.append(
+                f"*  [L{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
+                f"entry: {long_entry_raw}  exit: {long_exit_raw}  "
+                f"PT:{w['selected_profit_target_pct']} SL:{w['selected_stop_loss_pct']} TR:{trail_pct} "
+                f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
+            )
+        if side_tag in ("S", "LS"):
+            wf_comment_lines.append("* Walk-Forward Windows (Short):")
+            for idx, w in enumerate(wins):
+                wf_comment_lines.append(
+                    f"*  [S{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
+                    f"entry: {short_entry_raw}  exit: {short_exit_raw}  "
+                    f"PT:{w['selected_profit_target_pct']} SL:{w['selected_stop_loss_pct']} TR:{trail_pct} "
+                    f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
+                )
+        wf_comment_lines.append("*/")
+    header_comments = "\n".join(wf_comment_lines)
+
+    # Materialize HalfOpen Walk-Forward arrays in State.Configure
+    cfg_lines: List[str] = []
+    if is_wf and wins:
+        first_oos = _to_csharp_date(wins[0]["oos_start"])
+        cfg_lines.append(f"        _oosStartDateL = {first_oos};")
+        cfg_lines.append(f"        _oosStartDateS = {first_oos};")
+        for idx, w in enumerate(wins):
+            is_s = _to_csharp_date(w["is_start"])
+            oos_s = _to_csharp_date(w["oos_start"])
+            oos_e = _to_csharp_date(w["oos_end"])
+            w_pt = float(w["selected_profit_target_pct"])
+            w_sl = float(w["selected_stop_loss_pct"])
+            cfg_lines.extend(
+                [
+                    f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
+                    f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {trail_pct}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = 0; _mslL[{idx}] = 0;",
+                    f"        _warmupStartS[{idx}] = {is_s}; _startS[{idx}] = {oos_s}; _endS[{idx}] = {oos_e};",
+                    f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = 0; _mslS[{idx}] = 0;",
+                ]
+            )
+        final_pt = float(wins[-1]["selected_profit_target_pct"])
+        final_sl = float(wins[-1]["selected_stop_loss_pct"])
+    else:
+        cfg_lines.extend(
+            [
+                "        _warmupStartL[0] = new DateTime(2010, 1, 1); _startL[0] = new DateTime(2010, 1, 1); _endL[0] = new DateTime(2099, 12, 31);",
+                f"        _ptL[0] = {pt_pct}; _slL[0] = {sl_pct}; _trL[0] = {trail_pct}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = 0; _mslL[0] = 0;",
+                "        _warmupStartS[0] = new DateTime(2010, 1, 1); _startS[0] = new DateTime(2010, 1, 1); _endS[0] = new DateTime(2099, 12, 31);",
+                f"        _ptS[0] = {pt_pct}; _slS[0] = {sl_pct}; _trS[0] = {trail_pct}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = 0; _mslS[0] = 0;",
+            ]
+        )
+        final_pt = pt_pct
+        final_sl = sl_pct
+
+    wf_config_block = "\n".join(cfg_lines)
 
     code = f"""#region Using declarations
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
-using NinjaTrader.Cbi;
 using NinjaTrader.NinjaScript;
-using NinjaTrader.NinjaScript.Indicators;
 using NinjaTrader.NinjaScript.Strategies;
+using NinjaTrader.Data;
+using NinjaTrader.Cbi;
+using NinjaTrader.NinjaScript.Indicators;
 #endregion
+
+{header_comments}
 
 namespace NinjaTrader.NinjaScript.Strategies
 {{
-    /// <summary>
-    /// Generated by StratGen Skill ({symbol.upper()} | Mode: {"WalkForward" if is_wf else "Backtest"}).
-    /// Global Rules: Slippage={slip} ticks, Commission=${settings.round_trip_commission:.2f} RT, Exit on Bar Close.
-    /// </summary>
-    public class {cls} : Strategy
+  public class {cls} : Strategy
+  {{
+    private int _activeLong = -1, _activeShort = -1;
+    private DateTime[] _warmupStartL, _startL, _endL, _warmupStartS, _startS, _endS;
+    private double[] _ptL, _slL, _trL, _mptL, _mslL;
+    private int[] _nbL, _nbpL;
+    private double[] _ptS, _slS, _trS, _mptS, _mslS;
+    private int[] _nbS, _nbpS;
+    private TimeSpan _sessionCloseTime;
+    private const string wfBoundaryMode = "HalfOpen";
+    private const bool wfBoundaryHalfOpen = true;
+    private const bool usePerc = true;
+    private const bool useCurrency = false;
+    private const bool exitOnSessionClose = false;
+    private const bool enableReversals = false;
+    private bool _periodLockedLong;
+    private bool _periodLockedShort;
+    private int lastMonthKey;
+    private double _periodRealizedLong;
+    private double _periodRealizedShort;
+    private double _lastCumProfit;
+    private double _peakFavPrice;
+    private int _entryBarIndex;
+    private DateTime _oosStartDateL = DateTime.MinValue;
+    private DateTime _oosStartDateS = DateTime.MinValue;
+    private const double startingEquity = {settings.principal_account_size};
+    private const int fixedPositionSize = {settings.contracts};
+
+    // Walk-Forward / Optimizable NinjaScript inputs (set UseWalkForwardSchedule = false for native NinjaTrader WFO)
+    [NinjaScriptProperty]
+    [Display(Name = "Use Walk-Forward Schedule", GroupName = "Walk-Forward", Order = 1)]
+    public bool UseWalkForwardSchedule {{ get; set; }}
+    [Range(0, 99991231), NinjaScriptProperty]
+    [Display(Name = "Override After Date (YYYYMMDD, 0=Off)", GroupName = "Walk-Forward", Order = 2)]
+    public int OverrideAfterDate {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Template Window Index", GroupName = "Walk-Forward", Order = 3)]
+    public int LongTemplateWindowIndex {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Template Window Index", GroupName = "Walk-Forward", Order = 4)]
+    public int ShortTemplateWindowIndex {{ get; set; }}
+
+    // Optimizable Long exit / risk inputs (used when UseWalkForwardSchedule = false or Date >= OverrideAfterDate)
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Profit Target", GroupName = "Exits (Long)", Order = 10)]
+    public double LongProfitTarget {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Stop Loss", GroupName = "Exits (Long)", Order = 11)]
+    public double LongStopLoss {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Trail Stop", GroupName = "Exits (Long)", Order = 12)]
+    public double LongTrailStop {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Exit After N Bars", GroupName = "Exits (Long)", Order = 13)]
+    public int LongNBars {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Exit After N Bars In Profit", GroupName = "Exits (Long)", Order = 14)]
+    public int LongNBarsProfit {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Monthly Profit Target", GroupName = "Exits (Long)", Order = 15)]
+    public double LongMonthProfitTarget {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Long Monthly Stop Loss", GroupName = "Exits (Long)", Order = 16)]
+    public double LongMonthStopLoss {{ get; set; }}
+
+    // Optimizable Short exit / risk inputs (used when UseWalkForwardSchedule = false or Date >= OverrideAfterDate)
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Profit Target", GroupName = "Exits (Short)", Order = 20)]
+    public double ShortProfitTarget {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Stop Loss", GroupName = "Exits (Short)", Order = 21)]
+    public double ShortStopLoss {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Trail Stop", GroupName = "Exits (Short)", Order = 22)]
+    public double ShortTrailStop {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Exit After N Bars", GroupName = "Exits (Short)", Order = 23)]
+    public int ShortNBars {{ get; set; }}
+    [Range(0, int.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Exit After N Bars In Profit", GroupName = "Exits (Short)", Order = 24)]
+    public int ShortNBarsProfit {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Monthly Profit Target", GroupName = "Exits (Short)", Order = 25)]
+    public double ShortMonthProfitTarget {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Short Monthly Stop Loss", GroupName = "Exits (Short)", Order = 26)]
+    public double ShortMonthStopLoss {{ get; set; }}
+
+    protected override void OnStateChange()
     {{
-        private double peakFavPrice;
-
-        [Range(0.1, 20.0), NinjaScriptProperty]
-        [Display(Name = "Stop Loss % (Bar Close)", Order = 1, GroupName = "StratGen Risk")]
-        public double StopLossPct {{ get; set; }}
-
-        [Range(0.1, 50.0), NinjaScriptProperty]
-        [Display(Name = "Profit Target % (Bar Close)", Order = 2, GroupName = "StratGen Risk")]
-        public double ProfitTargetPct {{ get; set; }}
-
-        protected override void OnStateChange()
-        {{
-            if (State == State.SetDefaults)
-            {{
-                Name = "{cls}";
-                Calculate = Calculate.OnBarClose;
-                EntriesPerDirection = 1;
-                EntryHandling = EntryHandling.AllEntries;
-                IsExitOnSessionCloseStrategy = false;
-                Slippage = {slip};
-                IncludeCommission = true;
-                StopLossPct = {sl_pct};
-                ProfitTargetPct = {pt_pct};
-            }}
-        }}
-{wf_block}
-        protected override void OnBarUpdate()
-        {{
-            if (CurrentBar < 60) return;
-
-{param_call}
-
-            bool longEntrySignal = {long_entry_cs};
-            bool shortEntrySignal = {short_entry_cs};
-            bool longExitSignal = {long_exit_cs};
-            bool shortExitSignal = {short_exit_cs};
-
-            // Global Rule: Evaluate PT, SL, Trail, and Signal Exits strictly ON BAR CLOSE
-            if (Position.MarketPosition == MarketPosition.Long)
-            {{
-                if (Close[0] > peakFavPrice) peakFavPrice = Close[0];
-                double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
-                if (pct <= -activeSlPct) {{ ExitLong("SL_BarClose"); return; }}
-                if (pct >= activePtPct) {{ ExitLong("PT_BarClose"); return; }}{trail_code_long}
-                if (longExitSignal) {{ ExitLong("SignalExit_BarClose"); return; }}
-                return;
-            }}
-            else if (Position.MarketPosition == MarketPosition.Short)
-            {{
-                if (Close[0] < peakFavPrice) peakFavPrice = Close[0];
-                double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
-                if (pct <= -activeSlPct) {{ ExitShort("SL_BarClose"); return; }}
-                if (pct >= activePtPct) {{ ExitShort("PT_BarClose"); return; }}{trail_code_short}
-                if (shortExitSignal) {{ ExitShort("SignalExit_BarClose"); return; }}
-                return;
-            }}
-
-            if (Position.MarketPosition == MarketPosition.Flat)
-            {{
-                if (longEntrySignal)
-                {{
-                    peakFavPrice = Close[0];
-                    EnterLong({settings.contracts}, "SG_Long");
-                }}
-                else if (shortEntrySignal)
-                {{
-                    peakFavPrice = Close[0];
-                    EnterShort({settings.contracts}, "SG_Short");
-                }}
-            }}
-        }}
+      if (State == State.SetDefaults)
+      {{
+        Name = "{cls}";
+        Calculate = Calculate.OnBarClose;
+        IsUnmanaged = false;
+        EntriesPerDirection = 1;
+        IncludeCommission = true;
+        IncludeTradeHistoryInBacktest = true;
+        BarsRequiredToTrade = 60;
+        IsExitOnSessionCloseStrategy = exitOnSessionClose;
+        MaximumBarsLookBack = MaximumBarsLookBack.Infinite;
+        Slippage = {slip};
+        UseWalkForwardSchedule = {"true" if is_wf else "false"};
+        OverrideAfterDate = 0;
+        LongTemplateWindowIndex = {last_idx};
+        ShortTemplateWindowIndex = {last_idx};
+        LongProfitTarget = {final_pt};
+        LongStopLoss = {final_sl};
+        LongTrailStop = {trail_pct};
+        LongNBars = {nbars};
+        LongNBarsProfit = 0;
+        LongMonthProfitTarget = 0;
+        LongMonthStopLoss = 0;
+        ShortProfitTarget = {final_pt};
+        ShortStopLoss = {final_sl};
+        ShortTrailStop = {trail_pct};
+        ShortNBars = {nbars};
+        ShortNBarsProfit = 0;
+        ShortMonthProfitTarget = 0;
+        ShortMonthStopLoss = 0;
+        _periodLockedLong = false;
+        _periodLockedShort = false;
+        lastMonthKey = 0;
+        _periodRealizedLong = 0.0;
+        _periodRealizedShort = 0.0;
+        _lastCumProfit = 0.0;
+      }}
+      else if (State == State.Configure)
+      {{
+        IsExitOnSessionCloseStrategy = exitOnSessionClose;
+        _warmupStartL = new DateTime[{n_win}];
+        _startL = new DateTime[{n_win}];
+        _endL   = new DateTime[{n_win}];
+        _ptL    = new double[{n_win}];
+        _slL    = new double[{n_win}];
+        _trL    = new double[{n_win}];
+        _nbL    = new int[{n_win}];
+        _nbpL   = new int[{n_win}];
+        _mptL   = new double[{n_win}];
+        _mslL   = new double[{n_win}];
+        _warmupStartS = new DateTime[{n_win}];
+        _startS = new DateTime[{n_win}];
+        _endS   = new DateTime[{n_win}];
+        _ptS    = new double[{n_win}];
+        _slS    = new double[{n_win}];
+        _trS    = new double[{n_win}];
+        _nbS    = new int[{n_win}];
+        _nbpS   = new int[{n_win}];
+        _mptS   = new double[{n_win}];
+        _mslS   = new double[{n_win}];
+        _sessionCloseTime = new TimeSpan(15, 30, 0);
+{wf_config_block}
+      }}
     }}
+
+    private int ResolveWindowIndex(DateTime barTime, DateTime[] starts, DateTime[] ends, int fallbackIdx)
+    {{
+      int barYmd = barTime.Year * 10000 + barTime.Month * 100 + barTime.Day;
+      if (!UseWalkForwardSchedule || (OverrideAfterDate > 0 && barYmd >= OverrideAfterDate))
+        return Math.Max(0, Math.Min(fallbackIdx, starts.Length - 1));
+      for (int i = 0; i < starts.Length; i++)
+      {{
+        bool inRange = wfBoundaryHalfOpen
+          ? (barTime >= starts[i] && barTime < ends[i])
+          : (barTime >= starts[i] && barTime <= ends[i]);
+        if (inRange) return i;
+      }}
+      return starts.Length - 1;
+    }}
+
+    protected override void OnBarUpdate()
+    {{
+      if (CurrentBar < BarsRequiredToTrade) return;
+
+      // Monthly PnL tracking & lockout reset
+      int monthKey = Time[0].Year * 100 + Time[0].Month;
+      if (monthKey != lastMonthKey)
+      {{
+        lastMonthKey = monthKey;
+        _periodLockedLong = false;
+        _periodLockedShort = false;
+        _periodRealizedLong = 0.0;
+        _periodRealizedShort = 0.0;
+        _lastCumProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+      }}
+      double curCum = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+      double deltaRealized = curCum - _lastCumProfit;
+      if (Math.Abs(deltaRealized) > 1e-9)
+      {{
+        _periodRealizedLong += deltaRealized;
+        _periodRealizedShort += deltaRealized;
+        _lastCumProfit = curCum;
+      }}
+
+      _activeLong = ResolveWindowIndex(Time[0], _startL, _endL, LongTemplateWindowIndex);
+      _activeShort = ResolveWindowIndex(Time[0], _startS, _endS, ShortTemplateWindowIndex);
+
+      double actPtL = UseWalkForwardSchedule ? _ptL[_activeLong] : LongProfitTarget;
+      double actSlL = UseWalkForwardSchedule ? _slL[_activeLong] : LongStopLoss;
+      double actTrL = UseWalkForwardSchedule ? _trL[_activeLong] : LongTrailStop;
+      int actNbL = UseWalkForwardSchedule ? _nbL[_activeLong] : LongNBars;
+      double actMptL = UseWalkForwardSchedule && _mptL[_activeLong] > 0 ? _mptL[_activeLong] : LongMonthProfitTarget;
+      double actMslL = UseWalkForwardSchedule && _mslL[_activeLong] > 0 ? _mslL[_activeLong] : LongMonthStopLoss;
+
+      double actPtS = UseWalkForwardSchedule ? _ptS[_activeShort] : ShortProfitTarget;
+      double actSlS = UseWalkForwardSchedule ? _slS[_activeShort] : ShortStopLoss;
+      double actTrS = UseWalkForwardSchedule ? _trS[_activeShort] : ShortTrailStop;
+      int actNbS = UseWalkForwardSchedule ? _nbS[_activeShort] : ShortNBars;
+      double actMptS = UseWalkForwardSchedule && _mptS[_activeShort] > 0 ? _mptS[_activeShort] : ShortMonthProfitTarget;
+      double actMslS = UseWalkForwardSchedule && _mslS[_activeShort] > 0 ? _mslS[_activeShort] : ShortMonthStopLoss;
+
+      if (actMptL > 0 && _periodRealizedLong >= actMptL) _periodLockedLong = true;
+      if (actMslL > 0 && _periodRealizedLong <= -actMslL) _periodLockedLong = true;
+      if (actMptS > 0 && _periodRealizedShort >= actMptS) _periodLockedShort = true;
+      if (actMslS > 0 && _periodRealizedShort <= -actMslS) _periodLockedShort = true;
+
+      bool longEntrySignal = {long_entry_cs};
+      bool shortEntrySignal = {short_entry_cs};
+      bool longExitSignal = {long_exit_cs};
+      bool shortExitSignal = {short_exit_cs};
+
+      // Global Rule: Evaluate PT, SL, Trail, NBars, and Signal Exits strictly ON BAR CLOSE
+      if (Position.MarketPosition == MarketPosition.Long)
+      {{
+        if (Close[0] > _peakFavPrice) _peakFavPrice = Close[0];
+        double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
+        double trailDd = _peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0;
+        int barsHeld = CurrentBar - _entryBarIndex;
+        if (actSlL > 0 && pct <= -actSlL) {{ ExitLong("SL_BarClose"); return; }}
+        if (actPtL > 0 && pct >= actPtL) {{ ExitLong("PT_BarClose"); return; }}
+        if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose"); return; }}
+        if (actNbL > 0 && barsHeld >= actNbL) {{ ExitLong("NBars_BarClose"); return; }}
+        if (longExitSignal) {{ ExitLong("SignalExit_BarClose"); return; }}
+        return;
+      }}
+      else if (Position.MarketPosition == MarketPosition.Short)
+      {{
+        if (Close[0] < _peakFavPrice) _peakFavPrice = Close[0];
+        double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
+        double trailDd = _peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0;
+        int barsHeld = CurrentBar - _entryBarIndex;
+        if (actSlS > 0 && pct <= -actSlS) {{ ExitShort("SL_BarClose"); return; }}
+        if (actPtS > 0 && pct >= actPtS) {{ ExitShort("PT_BarClose"); return; }}
+        if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose"); return; }}
+        if (actNbS > 0 && barsHeld >= actNbS) {{ ExitShort("NBars_BarClose"); return; }}
+        if (shortExitSignal) {{ ExitShort("SignalExit_BarClose"); return; }}
+        return;
+      }}
+
+      if (Position.MarketPosition == MarketPosition.Flat)
+      {{
+        if (!_periodLockedLong && longEntrySignal)
+        {{
+          _peakFavPrice = Close[0];
+          _entryBarIndex = CurrentBar;
+          EnterLong(fixedPositionSize, "SG_Long");
+        }}
+        else if (!_periodLockedShort && shortEntrySignal)
+        {{
+          _peakFavPrice = Close[0];
+          _entryBarIndex = CurrentBar;
+          EnterShort(fixedPositionSize, "SG_Short");
+        }}
+      }}
+    }}
+  }}
 }}
 """
     return {
@@ -401,11 +691,12 @@ namespace NinjaTrader.NinjaScript.Strategies
         "strategy_name": cls,
         "symbol": symbol.upper(),
         "filename": f"{cls}.cs",
-        "walkforward_windows_embedded": len(wfo_windows or []) if is_wf else 0,
+        "walkforward_windows_embedded": len(wins) if is_wf else 0,
         "global_rules_embedded": {
             "calculate": "Calculate.OnBarClose",
             "slippage_ticks": slip,
             "round_trip_commission": settings.round_trip_commission,
+            "boundary_mode": "HalfOpen",
         },
         "code": code,
     }
@@ -416,14 +707,15 @@ namespace NinjaTrader.NinjaScript.Strategies
 # ---------------------------------------------------------------------------
 
 def generate_python_code(
-    strategy_name: str,
+    strategy_name: Optional[str],
     symbol: str,
     rules: Dict[str, Optional[str]],
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    timeframe: str = "Daily",
 ) -> Dict[str, Any]:
-    cls = _safe_identifier(strategy_name)
+    cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
     spec = get_instrument_spec(symbol)
     sl_pct = settings.stop_loss_pct or 1.5
     pt_pct = settings.profit_target_pct or 3.0
@@ -635,14 +927,15 @@ def _generate_easylanguage_family(
     platform_key: str,
     platform_label: str,
     ext: str,
-    strategy_name: str,
+    strategy_name: Optional[str],
     symbol: str,
     rules: Dict[str, Optional[str]],
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    timeframe: str = "Daily",
 ) -> Dict[str, Any]:
-    cls = _safe_identifier(strategy_name)
+    cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
     sl_pct = settings.stop_loss_pct or 1.5
     pt_pct = settings.profit_target_pct or 3.0
     is_wf = mode.lower() == "walkforward" or bool(wfo_windows)
@@ -730,12 +1023,13 @@ End;
 
 
 def generate_tradestation_code(
-    strategy_name: str,
+    strategy_name: Optional[str],
     symbol: str,
     rules: Dict[str, Optional[str]],
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    timeframe: str = "Daily",
 ) -> Dict[str, Any]:
     return _generate_easylanguage_family(
         platform_key="tradestation",
@@ -747,16 +1041,18 @@ def generate_tradestation_code(
         settings=settings,
         mode=mode,
         wfo_windows=wfo_windows,
+        timeframe=timeframe,
     )
 
 
 def generate_multicharts_code(
-    strategy_name: str,
+    strategy_name: Optional[str],
     symbol: str,
     rules: Dict[str, Optional[str]],
     settings: StratGenSettings,
     mode: str = "backtest",
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
+    timeframe: str = "Daily",
 ) -> Dict[str, Any]:
     return _generate_easylanguage_family(
         platform_key="multicharts",
@@ -768,4 +1064,5 @@ def generate_multicharts_code(
         settings=settings,
         mode=mode,
         wfo_windows=wfo_windows,
+        timeframe=timeframe,
     )

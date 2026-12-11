@@ -56,12 +56,23 @@ def test_backtest_and_walkforward_codegen_four_platforms(tmp_path: Path):
     win_count = wf["windows_completed"]
     assert win_count >= 2
 
-    # 1. NinjaTrader 8 Walk-Forward code
-    nt = router.dispatch("generate_ninjatrader_code", {"strategy_name": "NQ_MR_WF", "mode": "walkforward"})
+    # 1. NinjaTrader 8 Walk-Forward code (StratGenV3 Desktop canonical format)
+    import re
+
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
     assert nt["status"] == "success"
     assert nt["mode"] == "walkforward"
     assert nt["walkforward_windows_embedded"] == win_count
-    assert "ResolveWalkForwardParams" in nt["code"]
+    assert re.match(r"^nq1440LS_\d{8}_\d{6}_\d{3}_[0-9a-f]{6}\.cs$", nt["filename"])
+    assert "Boundary Mode : HalfOpen" in nt["code"]
+    assert "UseWalkForwardSchedule = true;" in nt["code"]
+    assert "OverrideAfterDate = 0;" in nt["code"]
+    assert "LongMonthProfitTarget" in nt["code"]
+    assert "ShortMonthStopLoss" in nt["code"]
+    assert "MaximumBarsLookBack = MaximumBarsLookBack.Infinite;" in nt["code"]
+    assert "IncludeTradeHistoryInBacktest = true;" in nt["code"]
+    assert "Slippage = 2.0;" in nt["code"]
+    assert "ResolveWindowIndex" in nt["code"]
     assert "StdDev(20)[0]" in nt["code"]
     assert "SMA(100)[0]" in nt["code"]
     assert "Replace with" not in nt["code"]
@@ -71,7 +82,7 @@ def test_backtest_and_walkforward_codegen_four_platforms(tmp_path: Path):
     assert qc["status"] == "success"
     assert qc["mode"] == "walkforward"
     assert qc["walkforward_windows_embedded"] == win_count
-    assert "class NQ_MR_WF(QCAlgorithm):" in qc["code"]
+    assert f"class {qc['strategy_name']}(QCAlgorithm):" in qc["code"]
     assert "self.wf_schedule" in qc["code"]
     assert 'self._ind("ZSCORE", 20)' in qc["code"]
     ast.parse(qc["code"])  # Guarantee syntactically valid Python!
@@ -92,10 +103,10 @@ def test_backtest_and_walkforward_codegen_four_platforms(tmp_path: Path):
     assert mc["walkforward_windows_embedded"] == win_count
     assert "[IntrabarOrderGeneration = false];" in mc["code"]
     assert "If Date >=" in mc["code"]
-    assert mc["filename"] == "NQ_MR_WF.pla"
+    assert mc["filename"].startswith("NQ_MR_WF_") and mc["filename"].endswith(".pla")
 
-    # Explicit Backtest mode omits WFO window schedule
+    # Explicit Backtest mode sets UseWalkForwardSchedule = false
     nt_bt = router.dispatch("generate_ninjatrader_code", {"strategy_name": "NQ_MR_BT", "mode": "backtest"})
     assert nt_bt["mode"] == "backtest"
     assert nt_bt["walkforward_windows_embedded"] == 0
-    assert "ResolveWalkForwardParams" not in nt_bt["code"]
+    assert "UseWalkForwardSchedule = false;" in nt_bt["code"]

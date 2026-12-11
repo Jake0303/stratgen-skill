@@ -83,10 +83,10 @@ def test_all_twelve_desktop_portfolio_operations(tmp_path: Path):
     ts = router.dispatch("generate_tradestation_code", {"strategy_name": "ES_Combined_LS"})
     mc = router.dispatch("generate_multicharts_code", {"strategy_name": "ES_Combined_LS"})
     py = router.dispatch("generate_python_code", {"strategy_name": "ES_Combined_LS"})
-    assert nt8["status"] == "success" and "Calculate.OnBarClose" in nt8["code"]
+    assert nt8["status"] == "success" and "Calculate = Calculate.OnBarClose;" in nt8["code"]
     assert ts["status"] == "success" and "MarketPosition" in ts["code"]
     assert mc["status"] == "success" and "[IntrabarOrderGeneration = false];" in mc["code"]
-    assert py["status"] == "success" and "class ES_Combined_LS(QCAlgorithm):" in py["code"]
+    assert py["status"] == "success" and f"class {py['strategy_name']}(QCAlgorithm):" in py["code"]
 
     # 11. Export Trades CSV
     exp = router.dispatch("export_trades", {"format": "csv", "strategy_name": "ES_Combined_LS"})

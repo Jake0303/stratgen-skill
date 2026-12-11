@@ -621,19 +621,28 @@ class StratGenRouter:
         if name:
             strat = self.portfolio.find_strategy(name)
             if strat:
-                return strat["strategy_name"], strat["symbol"], strat["rules"], resolved_mode, wfo_windows
+                return (
+                    strat["strategy_name"],
+                    strat["symbol"],
+                    strat.get("timeframe", self.settings.active_timeframe),
+                    strat["rules"],
+                    resolved_mode,
+                    wfo_windows,
+                )
         source = self.last_walkforward or self.last_backtest
         if source:
             return (
-                name or f"{source['symbol']}_StratGen",
+                name,
                 args.get("symbol", source["symbol"]),
+                source.get("timeframe", self.settings.active_timeframe),
                 source["rules"],
                 resolved_mode,
                 wfo_windows,
             )
         return (
-            name or "StratGenStrategy",
+            name,
             args.get("symbol", self.settings.active_symbol),
+            args.get("timeframe", self.settings.active_timeframe),
             {
                 "long_entry": args.get("long_entry_expression"),
                 "short_entry": args.get("short_entry_expression"),
@@ -645,20 +654,20 @@ class StratGenRouter:
         )
 
     def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
-        return generate_ninjatrader8_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
+        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_ninjatrader8_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     def _tool_generate_tradestation_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
-        return generate_tradestation_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
+        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_tradestation_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     def _tool_generate_multicharts_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
-        return generate_multicharts_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
+        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_multicharts_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     def _tool_generate_python_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        name, sym, rules, mode, wf_win = self._resolve_export_context(args)
-        return generate_python_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win)
+        name, sym, tf, rules, mode, wf_win = self._resolve_export_context(args)
+        return generate_python_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
 
     # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---
 

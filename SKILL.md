@@ -55,8 +55,15 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 
 ### Pillar 5 — Incubation or Blind 6-Month Holdout → Live Deployment
 Offer the user the two graduation paths:
-- **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code (`generate_ninjatrader_code`, `generate_python_code` for QuantConnect LEAN, `generate_tradestation_code`, or `generate_multicharts_code` — all supporting `mode="backtest"` or `mode="walkforward"`), and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).
+- **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code, and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).
 - **Path B (6-Month Blind One-Shot Holdout Shortcut):** Run `run_blind_holdout_backtest` **exactly once** on the reserved final 6 months excluded from Pillar 3 using the locked WFO winning parameters (zero re-optimization). If profitable and within drawdown limits, export code and graduate to live trading.
+
+> **Mandatory Code Export Question (Always Ask):** Before or when exporting strategy code in Pillar 5 (or whenever the user asks for code without specifying a platform), **ALWAYS ask the user which platform(s) they want the exported code in**:
+> 1. **NinjaTrader 8 (C# NinjaScript)** — uses canonical StratGenV3 Desktop format (`<sym><tf><side>_<yyyyMMdd_HHmmss_fff>_<6hex>.cs`, HalfOpen Walk-Forward arrays, `UseWalkForwardSchedule`, `OverrideAfterDate`, Monthly PT/SL lockouts, `Calculate.OnBarClose`, `Slippage = 2.0`).
+> 2. **QuantConnect LEAN (Python `QCAlgorithm`)**
+> 3. **TradeStation (EasyLanguage)**
+> 4. **MultiCharts (PowerLanguage)**
+> 5. **Other** (ask which target language/platform they prefer)
 
 ---
 

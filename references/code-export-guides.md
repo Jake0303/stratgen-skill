@@ -3,9 +3,10 @@
 All four exporters use StratGen's **AST-to-Platform Transpiler** (zero placeholder comments) and support both `mode="backtest"` and `mode="walkforward"` (automatically embedding Pillar 3 OOS date-windowed PT/SL parameter schedules when a Walk-Forward run is active).
 
 ## 1. NinjaTrader 8 (`generate_ninjatrader_code`)
-- Exports a complete C# `NinjaTrader.NinjaScript.Strategies.Strategy` class (`.cs`).
-- Enforces `Calculate = Calculate.OnBarClose`, `Slippage = 2`, `IncludeCommission = true`, and bar-close PT/SL/Trail/Signal exits.
-- In `walkforward` mode, emits `ResolveWalkForwardParams(...)` switching `activeSlPct` / `activePtPct` per OOS `DateTime` window.
+- Exports a complete C# `NinjaTrader.NinjaScript.Strategies.Strategy` class in **exact StratGenV3 Desktop format** (`<sym><tf><side>_<yyyyMMdd_HHmmss_fff>_<6hex>.cs`, e.g., `nq1440LS_20261210_151806_711_076b6c.cs`).
+- Includes header metadata & `Walk-Forward Windows (Long/Short)` (`Boundary Mode : HalfOpen`), `UseWalkForwardSchedule`, `OverrideAfterDate`, `LongTemplateWindowIndex` / `ShortTemplateWindowIndex`, full Long/Short PT/SL/Trail/NBars/Monthly PT & SL properties, `Calculate.OnBarClose`, `Slippage = 2.0`, `IncludeCommission = true`, `IncludeTradeHistoryInBacktest = true`, `MaximumBarsLookBack = MaximumBarsLookBack.Infinite`, and `State.Configure` HalfOpen window arrays.
+
+> **Always Ask the User:** Before generating code, always ask whether they want the exported code in **NinjaTrader 8 C#**, **QuantConnect Python**, **TradeStation EasyLanguage**, **MultiCharts PowerLanguage**, or **Other**.
 
 ## 2. QuantConnect LEAN Python (`generate_python_code`)
 - Exports a complete `QCAlgorithm` class (`.py`) with custom 2-tick `_StratGenSlippageModel`, `ConstantFeeModel` (`$2.00`/side = `$4.00` RT), rolling indicator engine (`SMA`, `EMA`, `WMA`, `ZLEMA`, `RSI`, `MACD`, `ZSCORE`, `BB_*`, `DONCHIAN_*`, `ATR`, `MOM`, `ROC`, `STOCH_K`), and `OnData` bar-close exits.
