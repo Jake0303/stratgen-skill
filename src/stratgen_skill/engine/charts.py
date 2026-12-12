@@ -455,42 +455,42 @@ def build_ohlcv_trades_html(
   html, body {{
     background: #111318; color: #e5e7eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    height: 800px; max-height: 800px; overflow: hidden;
+    height: 800px; max-height: 1280px; overflow: hidden;
   }}
   .app {{
-    height: 800px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
+    height: 100%; max-height: 1280px; display: flex; flex-direction: column; overflow: hidden;
   }}
   .hdr {{
-    flex: 0 0 54px; height: 54px;
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
-    padding: 8px 12px; border-bottom: 1px solid #262c38; background: #171b22; overflow: hidden;
+    flex: 0 0 auto;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px;
+    padding: 10px 42px 10px 12px; border-bottom: 1px solid #262c38; background: #171b22;
   }}
-  .title {{ font-size: 13px; font-weight: 700; }}
-  .ohlc {{ font-size: 11px; color: #9ca3af; font-family: ui-monospace, monospace; }}
-  .filters {{ display: flex; gap: 5px; }}
+  .title {{ font-size: 13px; font-weight: 700; line-height: 1.3; }}
+  .ohlc {{ font-size: 11px; color: #9ca3af; font-family: ui-monospace, monospace; margin-top: 2px; }}
+  .filters {{ display: flex; flex-wrap: wrap; gap: 5px; }}
   .btn {{
     background: #222834; color: #d1d5db; border: 1px solid #2f3747; border-radius: 4px;
-    padding: 3px 8px; font-size: 11px; cursor: pointer;
+    padding: 4px 9px; font-size: 11px; line-height: 1.2; cursor: pointer;
   }}
   .btn.active, .btn:hover {{ background: #2f384a; color: #fff; }}
   .main {{
-    flex: 0 0 746px; height: 746px; max-height: 746px;
+    flex: 1 1 0; min-height: 0;
     display: grid; grid-template-columns: 1fr 245px; overflow: hidden;
   }}
-  .stage {{ position: relative; width: 100%; height: 746px; max-height: 746px; overflow: hidden; }}
-  canvas {{ display: block; width: 100%; height: 746px; cursor: crosshair; }}
+  .stage {{ position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; }}
+  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
   .side {{
-    height: 746px; max-height: 746px;
+    height: 100%; min-height: 0;
     border-left: 1px solid #262c38; background: #161a21;
     display: flex; flex-direction: column; overflow: hidden;
   }}
   .side-h {{
-    flex: 0 0 28px; height: 28px;
-    padding: 6px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
+    flex: 0 0 auto;
+    padding: 7px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
     text-transform: uppercase; border-bottom: 1px solid #262c38;
   }}
   .list {{
-    height: 718px; max-height: 718px; overflow-y: auto; overscroll-behavior: contain;
+    flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   }}
   .row {{
     padding: 6px 10px; border-bottom: 1px solid #1f2430; cursor: pointer;
