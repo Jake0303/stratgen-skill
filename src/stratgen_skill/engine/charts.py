@@ -452,14 +452,18 @@ def build_ohlcv_trades_html(
 <title>{safe_title} — StratGen</title>
 <style>
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-  body {{
+  html, body {{
     background: #111318; color: #e5e7eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    height: 430px; display: flex; flex-direction: column; overflow: hidden;
+    height: 800px; max-height: 800px; overflow: hidden;
+  }}
+  .app {{
+    height: 800px; max-height: 800px; display: flex; flex-direction: column; overflow: hidden;
   }}
   .hdr {{
+    flex: 0 0 54px; height: 54px;
     display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
-    padding: 8px 12px; border-bottom: 1px solid #262c38; background: #171b22;
+    padding: 8px 12px; border-bottom: 1px solid #262c38; background: #171b22; overflow: hidden;
   }}
   .title {{ font-size: 13px; font-weight: 700; }}
   .ohlc {{ font-size: 11px; color: #9ca3af; font-family: ui-monospace, monospace; }}
@@ -469,17 +473,25 @@ def build_ohlcv_trades_html(
     padding: 3px 8px; font-size: 11px; cursor: pointer;
   }}
   .btn.active, .btn:hover {{ background: #2f384a; color: #fff; }}
-  .main {{ flex: 1; display: grid; grid-template-columns: 1fr 245px; min-height: 0; }}
-  .stage {{ position: relative; width: 100%; height: 100%; overflow: hidden; }}
-  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
+  .main {{
+    flex: 0 0 746px; height: 746px; max-height: 746px;
+    display: grid; grid-template-columns: 1fr 245px; overflow: hidden;
+  }}
+  .stage {{ position: relative; width: 100%; height: 746px; max-height: 746px; overflow: hidden; }}
+  canvas {{ display: block; width: 100%; height: 746px; cursor: crosshair; }}
   .side {{
-    border-left: 1px solid #262c38; background: #161a21; display: flex; flex-direction: column; min-height: 0;
+    height: 746px; max-height: 746px;
+    border-left: 1px solid #262c38; background: #161a21;
+    display: flex; flex-direction: column; overflow: hidden;
   }}
   .side-h {{
+    flex: 0 0 28px; height: 28px;
     padding: 6px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
     text-transform: uppercase; border-bottom: 1px solid #262c38;
   }}
-  .list {{ overflow-y: auto; flex: 1; }}
+  .list {{
+    height: 718px; max-height: 718px; overflow-y: auto; overscroll-behavior: contain;
+  }}
   .row {{
     padding: 6px 10px; border-bottom: 1px solid #1f2430; cursor: pointer;
     font-size: 11px; display: flex; justify-content: space-between; align-items: center;
@@ -494,6 +506,7 @@ def build_ohlcv_trades_html(
 </style>
 </head>
 <body>
+  <div class="app">
   <div class="hdr">
     <div>
       <div class="title">{safe_title} ({html_lib.escape(symbol.upper())}) &middot; {len(ledger)} Trades</div>
@@ -514,6 +527,7 @@ def build_ohlcv_trades_html(
       <div class="side-h">Trade Ledger (Click to Zoom)</div>
       <div class="list" id="list"></div>
     </div>
+  </div>
   </div>
 
 <script>
