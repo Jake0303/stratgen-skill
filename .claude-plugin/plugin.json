@@ -1,6 +1,6 @@
 {
   "name": "stratgen",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "Portable AI quantitative trading skill enforcing the 5 Chronological Pillars, Global Realism Defaults, and full Portfolio Lab parity.",
   "author": {
     "name": "Jacob Amaral",

@@ -82,6 +82,11 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 3. **Pass Gate:**
    - Median `Ret/DD > 2.0` (and/or user custom goal).
 
+> **Mandatory Interactive Visual Charts (StratGenV3 Desktop Parity):**
+> 1. **Animated Equity vs Buy & Hold (`generate_equity_chart`):** After every Walk-Forward (and whenever presenting a backtest), **always** call `generate_equity_chart` to generate the animated interactive dark-themed **Apache ECharts 5** chart comparing Strategy Equity (Marked-to-Market & Closed Trades toggle) against Buy & Hold with KPI cards (Profit, Max DD, Sharpe, Ret/DD, Variance), and provide the clickable file link (or render inline when supported).
+> 2. **Animated Monte Carlo Fan Chart (`generate_monte_carlo_chart`):** Whenever running Monte Carlo (mandatory after WFO or when requested), **always** call `generate_monte_carlo_chart` to generate the animated interactive **Apache ECharts 5** Monte Carlo fan chart (sampled OOS paths, Gold Median path, Cyan Original OOS curve, Replay/Auto-Loop controls, and Median KPI card) and provide the clickable file link.
+> 3. **Visual Trades on OHLCV Candlesticks (`generate_trades_chart`):** Whenever the user asks to inspect trades visually on price bars (for any backtest or walk-forward), call `generate_trades_chart` to generate an interactive **TradingView Lightweight Charts v4** candlestick chart with Long/Short entry & exit markers and a clickable Trade Ledger zoom sidebar.
+
 ### Pillar 5 — Incubation or Blind 6-Month Holdout → Live Deployment
 Offer the user the two graduation paths:
 - **Path A (6-Month Live Simulation Incubation):** Add the strategy to Portfolio (`manage_portfolio(action="add")`), export platform code, and incubate for **6 months** in live simulation. Monitor progress using `check_portfolio_incubation` (`Added On`, `Incub PnL`, `Incub %`).

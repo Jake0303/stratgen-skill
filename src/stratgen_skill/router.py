@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import urllib.request
+import webbrowser
 from copy import deepcopy
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -16,6 +17,12 @@ from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
 from stratgen_skill.config import StratGenSettings
 from stratgen_skill.updater import build_update_notice, check_for_updates
 from stratgen_skill.engine.backtester import run_bar_close_backtest
+from stratgen_skill.engine.charts import (
+    build_equity_vs_buyhold_html,
+    build_monte_carlo_html,
+    build_ohlcv_trades_html,
+    save_chart_html,
+)
 from stratgen_skill.engine.codegen import (
     generate_multicharts_code,
     generate_ninjatrader8_code,
@@ -988,6 +995,100 @@ class StratGenRouter:
     def _tool_generate_python_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name, sym, tf, rules, mode, wf_win, _, _ = self._resolve_export_context(args)
         return generate_python_code(name, sym, rules, self.settings, mode=mode, wfo_windows=wf_win, timeframe=tf)
+
+    # --- Interactive Animated HTML Charts (Apache ECharts 5 + TradingView Lightweight Charts v4) ---
+
+    def _resolve_chart_source(self, source_pref: str = "auto"):
+        pref = (source_pref or "auto").lower()
+        if pref == "walkforward":
+            src = self.last_walkforward
+        elif pref == "backtest":
+            src = self.last_backtest
+        else:
+            src = self.last_walkforward or self.last_backtest
+        if not src:
+            return None, None, None, None
+        is_wfo = "oos_trades" in src
+        trades = src["oos_trades"] if is_wfo else src.get("trades", [])
+        metrics = src["oos_metrics"] if is_wfo else src.get("metrics", {})
+        return src, trades, metrics, is_wfo
+
+    def _tool_generate_equity_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        src, trades, metrics, is_wfo = self._resolve_chart_source(args.get("source", "auto"))
+        if not src or not trades:
+            return {"status": "error", "error": "No backtest or walk-forward trades available to chart."}
+        symbol = src["symbol"]
+        tf = src.get("timeframe", self.settings.active_timeframe)
+        df = self.data.load_bars(symbol=symbol, timeframe=tf)
+        title = args.get("title") or ("Walk-Forward Equity" if is_wfo else f"{symbol} Backtest Equity")
+        html_str = build_equity_vs_buyhold_html(
+            df=df,
+            trades=trades,
+            metrics=metrics,
+            symbol=symbol,
+            title=title,
+            starting_equity=self.settings.principal_account_size,
+            contracts=self.settings.contracts,
+        )
+        fname = args.get("filename") or f"{symbol.lower()}_{'wfo' if is_wfo else 'bt'}_equity.html"
+        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        if args.get("open_in_browser", False):
+            webbrowser.open(out_path.as_uri())
+        return {
+            "status": "success",
+            "chart_type": "equity_vs_buyhold",
+            "library": "Apache ECharts 5",
+            "symbol": symbol,
+            "path": str(out_path),
+            "metrics_displayed": {
+                "net_profit": metrics.get("net_profit"),
+                "max_drawdown": metrics.get("max_drawdown"),
+                "ret_dd": metrics.get("ret_dd"),
+                "sharpe": metrics.get("sharpe"),
+            },
+        }
+
+    def _tool_generate_trades_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        src, trades, _, is_wfo = self._resolve_chart_source(args.get("source", "auto"))
+        if not src or not trades:
+            return {"status": "error", "error": "No backtest or walk-forward trades available to plot on OHLCV."}
+        symbol = src["symbol"]
+        tf = src.get("timeframe", self.settings.active_timeframe)
+        df = self.data.load_bars(symbol=symbol, timeframe=tf)
+        title = args.get("title") or (f"{symbol} Walk-Forward Trades" if is_wfo else f"{symbol} Backtest Trades")
+        html_str = build_ohlcv_trades_html(df=df, trades=trades, symbol=symbol, title=title)
+        fname = args.get("filename") or f"{symbol.lower()}_{'wfo' if is_wfo else 'bt'}_trades.html"
+        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        if args.get("open_in_browser", False):
+            webbrowser.open(out_path.as_uri())
+        return {
+            "status": "success",
+            "chart_type": "ohlcv_visual_trades",
+            "library": "TradingView Lightweight Charts v4",
+            "symbol": symbol,
+            "trades_plotted": len(trades),
+            "path": str(out_path),
+        }
+
+    def _tool_generate_monte_carlo_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.last_monte_carlo or self.last_monte_carlo.get("status") != "success":
+            return {"status": "error", "error": "No Monte Carlo result available. Run run_monte_carlo_analysis first."}
+        title = args.get("title") or "Monte Carlo Simulation (OOS)"
+        html_str = build_monte_carlo_html(mc_result=self.last_monte_carlo, title=title)
+        fname = args.get("filename") or "monte_carlo_oos.html"
+        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        if args.get("open_in_browser", False):
+            webbrowser.open(out_path.as_uri())
+        return {
+            "status": "success",
+            "chart_type": "monte_carlo_fan",
+            "library": "Apache ECharts 5",
+            "simulations": self.last_monte_carlo.get("simulations"),
+            "median_net_profit": self.last_monte_carlo.get("median_net_profit"),
+            "median_max_drawdown": self.last_monte_carlo.get("median_max_drawdown"),
+            "median_ret_dd": self.last_monte_carlo.get("median_ret_dd"),
+            "path": str(out_path),
+        }
 
     # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---
 

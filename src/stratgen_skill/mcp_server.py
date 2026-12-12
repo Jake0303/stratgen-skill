@@ -515,6 +515,47 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         },
     },
     {
+        "profile": "validation",
+        "name": "generate_equity_chart",
+        "description": "Generate an animated, interactive dark-themed HTML chart (Apache ECharts 5) comparing Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold, with Profit, Drawdown, Sharpe, Ret/DD, and Variance KPI cards.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "enum": ["auto", "walkforward", "backtest"], "default": "auto"},
+                "title": {"type": "string"},
+                "filename": {"type": "string"},
+                "open_in_browser": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "profile": "validation",
+        "name": "generate_trades_chart",
+        "description": "Generate an interactive OHLCV candlestick chart (TradingView Lightweight Charts v4) plotting Long/Short entry & exit trade markers with a clickable Trade Ledger zoom sidebar.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "enum": ["auto", "walkforward", "backtest"], "default": "auto"},
+                "title": {"type": "string"},
+                "filename": {"type": "string"},
+                "open_in_browser": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "profile": "validation",
+        "name": "generate_monte_carlo_chart",
+        "description": "Generate an animated, interactive Monte Carlo fan chart (Apache ECharts 5) showing simulated OOS paths, Gold Median path, Cyan Original OOS curve, Replay/Auto-Loop controls, and Median Profit/DD/RetDD stats.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "filename": {"type": "string"},
+                "open_in_browser": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
         "profile": "portfolio",
         "name": "export_trades",
         "description": "Export simulated trade ledger to CSV or JSON.",

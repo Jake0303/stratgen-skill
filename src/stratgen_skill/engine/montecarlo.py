@@ -67,6 +67,27 @@ def run_monte_carlo(
     var_pct = int(round(confidence_level * 100))
     var_dd = float(np.percentile(max_dds, var_pct))
 
+    # Original OOS equity curve & path statistics for animated Monte Carlo fan chart
+    orig_eq = np.concatenate([[starting_equity], starting_equity + np.cumsum(pnls)])
+    median_path = np.median(full_eq, axis=0)
+    p05_path = np.percentile(full_eq, 5, axis=0)
+    p95_path = np.percentile(full_eq, 95, axis=0)
+
+    # Normalized equity-curve variance (1 - R^2 against straight line, matching StratGenV3 Desktop)
+    x_seq = np.arange(n_trades + 1, dtype=np.float64)
+    x_norm = x_seq / max(1.0, float(n_trades))
+    lin_eq = starting_equity + np.outer(final_profits, x_norm)
+    ss_res = np.sum((full_eq - lin_eq) ** 2, axis=1)
+    ss_tot = np.sum((full_eq - np.mean(full_eq, axis=1, keepdims=True)) ** 2, axis=1)
+    path_vars = np.where(ss_tot > 1e-9, ss_res / ss_tot, 0.0)
+    median_variance = float(np.median(path_vars))
+
+    # Sample up to 80 paths evenly across final-profit quantiles for smooth 60fps animation
+    max_display = min(80, n_sims)
+    order = np.argsort(final_profits)
+    pick = order[np.linspace(0, n_sims - 1, max_display, dtype=int)]
+    sample_paths = [[round(float(v), 2) for v in full_eq[i]] for i in pick]
+
     passed = median_ret_dd > min_median_ret_dd
 
     return {
@@ -80,6 +101,7 @@ def run_monte_carlo(
         "median_max_drawdown": round(median_dd, 2),
         "median_max_drawdown_pct": round(median_dd_pct, 2),
         "median_ret_dd": round(median_ret_dd, 3),
+        "median_variance": round(median_variance, 3),
         "ret_dd_percentiles": {
             "p05": round(float(np.percentile(ret_dds, 5)), 3),
             "p25": round(float(np.percentile(ret_dds, 25)), 3),
@@ -104,4 +126,11 @@ def run_monte_carlo(
             if passed
             else f"FAILED Pillar 4: Median Ret/DD {median_ret_dd:.2f} <= required {min_median_ret_dd:.2f}."
         ),
+        "chart_data": {
+            "original_path": [round(float(v), 2) for v in orig_eq],
+            "median_path": [round(float(v), 2) for v in median_path],
+            "p05_path": [round(float(v), 2) for v in p05_path],
+            "p95_path": [round(float(v), 2) for v in p95_path],
+            "sample_paths": sample_paths,
+        },
     }
