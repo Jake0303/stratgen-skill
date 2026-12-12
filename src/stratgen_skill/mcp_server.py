@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 from stratgen_skill import __version__
@@ -599,12 +602,94 @@ def get_tools_for_profile(profile: str = "all") -> List[Dict[str, Any]]:
     ]
 
 
+_HOT_RELOAD_ORDER = (
+    "stratgen_skill",
+    "stratgen_skill.config",
+    "stratgen_skill.auth",
+    "stratgen_skill.updater",
+    "stratgen_skill.engine.data",
+    "stratgen_skill.engine.indicators",
+    "stratgen_skill.engine.backtester",
+    "stratgen_skill.engine.walkforward",
+    "stratgen_skill.engine.montecarlo",
+    "stratgen_skill.engine.portfolio",
+    "stratgen_skill.engine.codegen",
+    "stratgen_skill.engine.charts",
+    "stratgen_skill.router",
+    "stratgen_skill.mcp_server",
+)
+
+
+def _package_latest_mtime_ns() -> int:
+    pkg_root = Path(__file__).resolve().parent
+    latest = 0
+    for p in pkg_root.rglob("*.py"):
+        try:
+            mt = p.stat().st_mtime_ns
+            if mt > latest:
+                latest = mt
+        except OSError:
+            continue
+    return latest
+
+
 class StratGenMcpServer:
-    """Standards-compliant MCP JSON-RPC 2.0 handler supporting stdio and Streamable HTTP."""
+    """Standards-compliant MCP JSON-RPC 2.0 handler supporting stdio and Streamable HTTP with auto hot-reload."""
 
     def __init__(self, router: Optional[StratGenRouter] = None, profile: str = "all"):
         self.router = router or StratGenRouter()
         self.profile = profile
+        self._loaded_mtime_ns: int = _package_latest_mtime_ns()
+        self._known_tool_names: set[str] = {t["name"] for t in get_tools_for_profile(self.profile)}
+        self._stdio_active: bool = False
+
+    def auto_reload_if_changed(self) -> bool:
+        """Hot-reload stratgen_skill modules in place whenever source .py files change on disk.
+
+        Keeps the live stdio/HTTP connection and in-memory session state intact while picking up
+        new versions, bug fixes, and new MCP tool definitions automatically.
+        """
+        if os.environ.get("STRATGEN_NO_HOT_RELOAD", "").strip().lower() in ("1", "true", "yes"):
+            return False
+        latest = _package_latest_mtime_ns()
+        if latest <= self._loaded_mtime_ns:
+            return False
+
+        try:
+            for mod_name in _HOT_RELOAD_ORDER:
+                mod = sys.modules.get(mod_name)
+                if mod is not None:
+                    importlib.reload(mod)
+
+            router_mod = sys.modules.get("stratgen_skill.router")
+            if router_mod is not None and hasattr(router_mod, "StratGenRouter"):
+                self.router.__class__ = router_mod.StratGenRouter
+
+            mcp_mod = sys.modules.get("stratgen_skill.mcp_server")
+            new_tools = (
+                mcp_mod.get_tools_for_profile(self.profile)
+                if mcp_mod is not None and hasattr(mcp_mod, "get_tools_for_profile")
+                else get_tools_for_profile(self.profile)
+            )
+            new_names = {t["name"] for t in new_tools}
+            tools_changed = new_names != self._known_tool_names
+            self._known_tool_names = new_names
+            self._loaded_mtime_ns = latest
+
+            pkg_mod = sys.modules.get("stratgen_skill")
+            cur_ver = getattr(pkg_mod, "__version__", __version__) if pkg_mod is not None else __version__
+            sys.stderr.write(f"[stratgen-mcp] Auto hot-reloaded stratgen-skill v{cur_ver}\n")
+            sys.stderr.flush()
+
+            if tools_changed and self._stdio_active:
+                notif = {"jsonrpc": "2.0", "method": "notifications/tools/list_changed"}
+                sys.stdout.write(json.dumps(notif) + "\n")
+                sys.stdout.flush()
+            return True
+        except Exception as ex:
+            sys.stderr.write(f"[stratgen-mcp] Hot-reload skipped due to error: {ex}\n")
+            sys.stderr.flush()
+            return False
 
     def handle_jsonrpc(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         req_id = request.get("id")
@@ -615,13 +700,20 @@ class StratGenMcpServer:
         if req_id is None and method.startswith("notifications/"):
             return None
 
+        # Automatically pick up any updated stratgen_skill source files without restarting the server
+        self.auto_reload_if_changed()
+        pkg_mod = sys.modules.get("stratgen_skill")
+        cur_version = getattr(pkg_mod, "__version__", __version__) if pkg_mod is not None else __version__
+        mcp_mod = sys.modules.get("stratgen_skill.mcp_server")
+        get_tools_fn = getattr(mcp_mod, "get_tools_for_profile", get_tools_for_profile) if mcp_mod is not None else get_tools_for_profile
+
         if method == "initialize":
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "result": {
                     "protocolVersion": "2025-03-26",
-                    "serverInfo": {"name": "stratgen-skill", "version": __version__},
+                    "serverInfo": {"name": "stratgen-skill", "version": cur_version},
                     "capabilities": {"tools": {"listChanged": True}, "resources": {}},
                 },
             }
@@ -630,7 +722,7 @@ class StratGenMcpServer:
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
-                "result": {"tools": get_tools_for_profile(self.profile)},
+                "result": {"tools": get_tools_fn(self.profile)},
             }
 
         if method == "tools/call":
@@ -685,6 +777,7 @@ class StratGenMcpServer:
         }
 
     def run_stdio(self) -> None:
+        self._stdio_active = True
         for line in sys.stdin:
             line = line.strip()
             if not line:
