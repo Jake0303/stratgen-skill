@@ -165,6 +165,7 @@ def run_bar_close_backtest(
     short_exits = evaluate_rule(df, short_exit_expr, custom_signals) if short_exit_expr else np.zeros(n, dtype=bool)
 
     dates = df["Date"].dt.strftime("%Y-%m-%d %H:%M:%S").to_numpy()
+    opens = df["Open"].to_numpy(dtype=np.float64)
     closes = df["Close"].to_numpy(dtype=np.float64)
 
     slip_price_delta = cfg.slippage_ticks * spec.tick_size
@@ -174,14 +175,61 @@ def run_bar_close_backtest(
     trades: List[TradeRecord] = []
     pos = 0  # 0 flat, 1 long, -1 short
     entry_idx = 0
+    raw_entry_price = 0.0
     entry_price = 0.0
     peak_fav_price = 0.0
+    pending_entry = 0  # 0 none, 1 long, -1 short (submitted on bar i-1 close, fills on bar i open)
+    pending_exit_reason: Optional[str] = None
+
+    def _record_exit(exit_bar_idx: int, raw_exit_price: float, reason: str) -> None:
+        exit_fill = raw_exit_price - slip_price_delta if pos == 1 else raw_exit_price + slip_price_delta
+        raw_points = (raw_exit_price - raw_entry_price) if pos == 1 else (raw_entry_price - raw_exit_price)
+        gross_pnl = raw_points * point_val * qty
+        # Total slippage = entry slippage + exit slippage (cfg.slippage_ticks per side, NOT double-counted)
+        slip_cost = (2.0 * slip_price_delta) * point_val * qty
+        commission = cfg.round_trip_commission * qty
+        net_pnl = gross_pnl - slip_cost - commission
+
+        trades.append(
+            TradeRecord(
+                symbol=spec.symbol,
+                side="Long" if pos == 1 else "Short",
+                entry_time=str(dates[entry_idx]),
+                exit_time=str(dates[exit_bar_idx]),
+                entry_price=round(entry_price, 6),
+                exit_price=round(exit_fill, 6),
+                qty=qty,
+                gross_pnl=round(gross_pnl, 2),
+                slippage_cost=round(slip_cost, 2),
+                commission=round(commission, 2),
+                net_pnl=round(net_pnl, 2),
+                exit_reason=reason,
+                bars_held=max(1, exit_bar_idx - entry_idx),
+                is_oos=is_oos,
+            )
+        )
 
     for i in range(1, n):
+        o = opens[i]
         c = closes[i]
 
+        # 1. Execute market orders submitted at prior bar close on current bar Open (NT8 Calculate.OnBarClose parity)
+        if pending_exit_reason is not None and pos != 0:
+            _record_exit(i, o, pending_exit_reason)
+            pos = 0
+            pending_exit_reason = None
+
+        if pending_entry != 0 and pos == 0:
+            pos = pending_entry
+            entry_idx = i
+            raw_entry_price = o
+            entry_price = (o + slip_price_delta) if pos == 1 else (o - slip_price_delta)
+            peak_fav_price = entry_price
+            pending_entry = 0
+
+        # 2. Evaluate exits / entries strictly ON BAR CLOSE (orders fill at next bar Open)
         if pos != 0:
-            bars_held = i - entry_idx
+            bars_held = (i - entry_idx) + 1
             exit_reason: Optional[str] = None
 
             # Update favorable extreme on bar close (strictly bar-close execution rule)
@@ -215,52 +263,26 @@ def run_bar_close_backtest(
                 exit_reason = "SignalExit_BarClose"
             elif pos == -1 and short_exits[i]:
                 exit_reason = "SignalExit_BarClose"
-            elif i == n - 1:
-                exit_reason = "EndOfData_BarClose"
 
             if exit_reason is not None:
-                # Apply 2-tick slippage adversely on exit bar close
-                exit_fill = c - slip_price_delta if pos == 1 else c + slip_price_delta
-                raw_points = (c - entry_price) if pos == 1 else (entry_price - c)
-                gross_pnl = raw_points * point_val * qty
-                # Total slippage = entry slippage + exit slippage (2 ticks each side)
-                slip_cost = (2.0 * slip_price_delta) * point_val * qty
-                commission = cfg.round_trip_commission * qty
-                net_pnl = gross_pnl - slip_cost - commission
+                if i < n - 1:
+                    pending_exit_reason = exit_reason
+                else:
+                    _record_exit(i, c, exit_reason)
+                    pos = 0
+                continue
 
-                trades.append(
-                    TradeRecord(
-                        symbol=spec.symbol,
-                        side="Long" if pos == 1 else "Short",
-                        entry_time=str(dates[entry_idx]),
-                        exit_time=str(dates[i]),
-                        entry_price=round(entry_price, 6),
-                        exit_price=round(exit_fill, 6),
-                        qty=qty,
-                        gross_pnl=round(gross_pnl, 2),
-                        slippage_cost=round(slip_cost, 2),
-                        commission=round(commission, 2),
-                        net_pnl=round(net_pnl, 2),
-                        exit_reason=exit_reason,
-                        bars_held=bars_held,
-                        is_oos=is_oos,
-                    )
-                )
+            if i == n - 1:
+                _record_exit(i, c, "EndOfData_BarClose")
                 pos = 0
                 continue
 
-        # Flat: evaluate entries on bar close
+        # Flat: evaluate entries on bar close (fills at next bar Open)
         if pos == 0 and i < n - 1:
             if long_entries[i]:
-                pos = 1
-                entry_idx = i
-                entry_price = c + slip_price_delta
-                peak_fav_price = c
+                pending_entry = 1
             elif short_entries[i]:
-                pos = -1
-                entry_idx = i
-                entry_price = c - slip_price_delta
-                peak_fav_price = c
+                pending_entry = -1
 
     metrics = compute_performance_metrics(
         trades=trades,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, asdict
 from typing import Dict, Any, Optional
 
@@ -34,6 +35,16 @@ def get_instrument_spec(symbol: str) -> InstrumentSpec:
     key = symbol.strip().upper()
     if key in DEFAULT_INSTRUMENTS:
         return DEFAULT_INSTRUMENTS[key]
+    # Support timeframe-suffixed symbols such as NQ1440, ES60, GC15M, CL1D
+    m = re.match(r"^([A-Z]+?)\d+[A-Z]*$", key)
+    if m and m.group(1) in DEFAULT_INSTRUMENTS:
+        base = DEFAULT_INSTRUMENTS[m.group(1)]
+        return InstrumentSpec(
+            symbol=key,
+            tick_size=base.tick_size,
+            point_value=base.point_value,
+            asset_class=base.asset_class,
+        )
     return InstrumentSpec(symbol=key, tick_size=0.01, point_value=1.0, asset_class="Custom")
 
 
