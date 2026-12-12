@@ -520,13 +520,15 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "profile": "validation",
         "name": "generate_equity_chart",
-        "description": "Generate an animated, interactive dark-themed HTML chart (Apache ECharts 5) comparing Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold, with Profit, Drawdown, Sharpe, Ret/DD, and Variance KPI cards.",
+        "description": "Generate a zero-CDN, CSP-safe animated interactive HTML5 Canvas chart comparing Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold with KPI cards (Profit, Max DD, Sharpe, Ret/DD, Variance). Works inline in Antigravity <agent-embed> and offline browsers.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "source": {"type": "string", "enum": ["auto", "walkforward", "backtest"], "default": "auto"},
                 "title": {"type": "string"},
                 "filename": {"type": "string"},
+                "destination_path": {"type": "string"},
+                "include_html": {"type": "boolean", "default": False},
                 "open_in_browser": {"type": "boolean", "default": False},
             },
         },
@@ -534,13 +536,15 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "profile": "validation",
         "name": "generate_trades_chart",
-        "description": "Generate an interactive OHLCV candlestick chart (TradingView Lightweight Charts v4) plotting Long/Short entry & exit trade markers with a clickable Trade Ledger zoom sidebar.",
+        "description": "Generate a zero-CDN, CSP-safe interactive HTML5 Canvas OHLCV candlestick chart plotting Long/Short entry & exit trade markers with a clickable Trade Ledger zoom sidebar. Works inline in Antigravity <agent-embed> and offline browsers.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "source": {"type": "string", "enum": ["auto", "walkforward", "backtest"], "default": "auto"},
                 "title": {"type": "string"},
                 "filename": {"type": "string"},
+                "destination_path": {"type": "string"},
+                "include_html": {"type": "boolean", "default": False},
                 "open_in_browser": {"type": "boolean", "default": False},
             },
         },
@@ -548,12 +552,14 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "profile": "validation",
         "name": "generate_monte_carlo_chart",
-        "description": "Generate an animated, interactive Monte Carlo fan chart (Apache ECharts 5) showing simulated OOS paths, Gold Median path, Cyan Original OOS curve, Replay/Auto-Loop controls, and Median Profit/DD/RetDD stats.",
+        "description": "Generate a zero-CDN, CSP-safe animated interactive HTML5 Canvas Monte Carlo fan chart showing simulated OOS paths, Gold Median path, Cyan Original OOS curve, Replay/Loop controls, and Median Profit/DD/RetDD stats. Works inline in Antigravity <agent-embed> and offline browsers.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string"},
                 "filename": {"type": "string"},
+                "destination_path": {"type": "string"},
+                "include_html": {"type": "boolean", "default": False},
                 "open_in_browser": {"type": "boolean", "default": False},
             },
         },

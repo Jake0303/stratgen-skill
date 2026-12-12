@@ -1031,15 +1031,20 @@ class StratGenRouter:
             contracts=self.settings.contracts,
         )
         fname = args.get("filename") or f"{symbol.lower()}_{'wfo' if is_wfo else 'bt'}_equity.html"
-        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        out_path = save_chart_html(self.workspace_dir, fname, html_str, destination_path=args.get("destination_path"))
         if args.get("open_in_browser", False):
             webbrowser.open(out_path.as_uri())
-        return {
+        resp: Dict[str, Any] = {
             "status": "success",
             "chart_type": "equity_vs_buyhold",
-            "library": "Apache ECharts 5",
+            "library": "Zero-CDN HTML5 Canvas (CSP-safe)",
+            "zero_cdn": True,
             "symbol": symbol,
             "path": str(out_path),
+            "inline_preview_hint": (
+                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
+                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+            ),
             "metrics_displayed": {
                 "net_profit": metrics.get("net_profit"),
                 "max_drawdown": metrics.get("max_drawdown"),
@@ -1047,6 +1052,9 @@ class StratGenRouter:
                 "sharpe": metrics.get("sharpe"),
             },
         }
+        if args.get("include_html", False):
+            resp["html"] = html_str
+        return resp
 
     def _tool_generate_trades_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
         src, trades, _, is_wfo = self._resolve_chart_source(args.get("source", "auto"))
@@ -1058,17 +1066,25 @@ class StratGenRouter:
         title = args.get("title") or (f"{symbol} Walk-Forward Trades" if is_wfo else f"{symbol} Backtest Trades")
         html_str = build_ohlcv_trades_html(df=df, trades=trades, symbol=symbol, title=title)
         fname = args.get("filename") or f"{symbol.lower()}_{'wfo' if is_wfo else 'bt'}_trades.html"
-        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        out_path = save_chart_html(self.workspace_dir, fname, html_str, destination_path=args.get("destination_path"))
         if args.get("open_in_browser", False):
             webbrowser.open(out_path.as_uri())
-        return {
+        resp: Dict[str, Any] = {
             "status": "success",
             "chart_type": "ohlcv_visual_trades",
-            "library": "TradingView Lightweight Charts v4",
+            "library": "Zero-CDN HTML5 Canvas (CSP-safe)",
+            "zero_cdn": True,
             "symbol": symbol,
             "trades_plotted": len(trades),
             "path": str(out_path),
+            "inline_preview_hint": (
+                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
+                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+            ),
         }
+        if args.get("include_html", False):
+            resp["html"] = html_str
+        return resp
 
     def _tool_generate_monte_carlo_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
         if not self.last_monte_carlo or self.last_monte_carlo.get("status") != "success":
@@ -1076,19 +1092,27 @@ class StratGenRouter:
         title = args.get("title") or "Monte Carlo Simulation (OOS)"
         html_str = build_monte_carlo_html(mc_result=self.last_monte_carlo, title=title)
         fname = args.get("filename") or "monte_carlo_oos.html"
-        out_path = save_chart_html(self.workspace_dir, fname, html_str)
+        out_path = save_chart_html(self.workspace_dir, fname, html_str, destination_path=args.get("destination_path"))
         if args.get("open_in_browser", False):
             webbrowser.open(out_path.as_uri())
-        return {
+        resp: Dict[str, Any] = {
             "status": "success",
             "chart_type": "monte_carlo_fan",
-            "library": "Apache ECharts 5",
+            "library": "Zero-CDN HTML5 Canvas (CSP-safe)",
+            "zero_cdn": True,
             "simulations": self.last_monte_carlo.get("simulations"),
             "median_net_profit": self.last_monte_carlo.get("median_net_profit"),
             "median_max_drawdown": self.last_monte_carlo.get("median_max_drawdown"),
             "median_ret_dd": self.last_monte_carlo.get("median_ret_dd"),
             "path": str(out_path),
+            "inline_preview_hint": (
+                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
+                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+            ),
         }
+        if args.get("include_html", False):
+            resp["html"] = html_str
+        return resp
 
     # --- Cloud Pro Persistence Tools (Graceful Upgrade Prompt in Free Mode) ---
 

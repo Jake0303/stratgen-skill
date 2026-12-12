@@ -1,15 +1,18 @@
-"""Interactive, animated dark-themed HTML chart generators (Apache ECharts 5 + TradingView Lightweight Charts v4).
+"""Zero-CDN, CSP-safe interactive animated HTML5 Canvas chart generators.
+
+Works identically inside Antigravity inline `<agent-embed>` iframes, Claude Artifacts,
+and offline standalone browsers (zero external script/CDN dependencies).
 
 Produces StratGenV3 Desktop-parity visualizations:
-  1. Animated Strategy Equity Curve vs Buy & Hold (with Marked-to-Market / Closed Trades toggle)
-  2. Interactive OHLCV Candlestick Chart with Visual Long/Short Entry & Exit Trade Markers
-  3. Animated Monte Carlo Fan Chart (spaghetti paths + Gold Median + Cyan Original OOS + Replay)
+  1. Animated Strategy Equity Curve vs Buy & Hold (Marked-to-Market / Closed Trades toggle + zoom/pan)
+  2. Interactive OHLCV Candlestick Chart with Visual Long/Short Entry & Exit Trade Markers + Ledger
+  3. Animated Monte Carlo Fan Chart (spaghetti paths + Gold Median + Cyan Original OOS + Replay/Loop)
 """
 
 from __future__ import annotations
 
-import json
 import html as html_lib
+import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -32,7 +35,6 @@ def _compute_mtm_and_buyhold(
     if df_s.empty:
         return {"dates": [], "mtm": [], "closed": [], "buy_hold": [], "variance": 0.0}
 
-    # Align chart start to the first trade's entry date (or start of dataframe)
     if trades:
         first_dt = pd.Timestamp(min(t["entry_time"] for t in trades))
         last_dt = pd.Timestamp(max(t["exit_time"] for t in trades))
@@ -48,14 +50,10 @@ def _compute_mtm_and_buyhold(
     closes = sub["Close"].to_numpy(dtype=np.float64)
     n = len(sub)
 
-    # Buy & Hold equity: 1 contract (or `contracts`) from first bar close
     bh_eq = starting_equity + (closes - closes[0]) * spec.point_value * max(1, int(contracts))
-
-    # Closed-trades realized step curve + Marked-to-Market unrealized overlay
     closed_eq = np.full(n, starting_equity, dtype=np.float64)
     mtm_eq = np.full(n, starting_equity, dtype=np.float64)
 
-    # Sort trades by exit_time
     sorted_trades = sorted(trades, key=lambda t: str(t.get("exit_time", "")))
     realized = 0.0
     exits_by_bar: Dict[int, float] = {}
@@ -63,7 +61,6 @@ def _compute_mtm_and_buyhold(
     for t in sorted_trades:
         et = pd.Timestamp(t["entry_time"])
         xt = pd.Timestamp(t["exit_time"])
-        # Locate bar indices
         e_idx = int(np.searchsorted(ts_arr, et.to_datetime64(), side="left"))
         x_idx = int(np.searchsorted(ts_arr, xt.to_datetime64(), side="left"))
         e_idx = min(max(0, e_idx), n - 1)
@@ -77,7 +74,6 @@ def _compute_mtm_and_buyhold(
         closed_eq[i] = starting_equity + realized
         mtm_eq[i] = closed_eq[i]
 
-    # Add open-trade unrealized MTM between entry bar and bar before exit
     for e_idx, x_idx, t in parsed_trades:
         ep = float(t["entry_price"])
         qty = int(t.get("qty", contracts))
@@ -86,7 +82,6 @@ def _compute_mtm_and_buyhold(
             unreal = (closes[i] - ep) * side_mult * spec.point_value * qty
             mtm_eq[i] = closed_eq[i] + unreal
 
-    # Normalized equity-curve variance (1 - R^2 vs straight line)
     if n > 2:
         x_norm = np.linspace(0.0, 1.0, n)
         lin = starting_equity + (mtm_eq[-1] - starting_equity) * x_norm
@@ -114,7 +109,7 @@ def build_equity_vs_buyhold_html(
     starting_equity: float = 100_000.0,
     contracts: int = 1,
 ) -> str:
-    """Render an animated, interactive ECharts 5 Equity vs Buy & Hold chart matching StratGenV3 Desktop."""
+    """Zero-CDN animated HiDPI Canvas chart: Strategy Equity (MTM / Closed) vs Buy & Hold."""
     series = _compute_mtm_and_buyhold(df, trades, symbol, starting_equity, contracts)
     safe_title = html_lib.escape(title)
     profit = float(metrics.get("net_profit", 0.0))
@@ -125,7 +120,6 @@ def build_equity_vs_buyhold_html(
     pf = float(metrics.get("profit_factor", 0.0))
     n_trades = int(metrics.get("trades_count", len(trades)))
     variance = series["variance"]
-
     payload = json.dumps(series)
 
     return f"""<!DOCTYPE html>
@@ -134,221 +128,249 @@ def build_equity_vs_buyhold_html(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{safe_title} — StratGen</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 <style>
-  :root {{
-    --bg: #14161a;
-    --panel: #1b1e24;
-    --border: #2a2f3a;
-    --text: #e5e7eb;
-    --muted: #9ca3af;
-    --green: #66bb6a;
-    --blue: #38bdf8;
-  }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    background: var(--bg);
-    color: var(--text);
+    background: #14161a;
+    color: #e5e7eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    padding: 18px 22px;
-    min-height: 100vh;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
   }}
-  .topbar {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-  }}
-  .title {{
-    font-size: 20px;
-    font-weight: 700;
-    letter-spacing: 0.2px;
-  }}
-  .subtitle {{
-    font-size: 12px;
-    color: var(--muted);
-    margin-top: 2px;
-  }}
-  .controls {{
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    font-size: 13px;
-  }}
-  .radio-pill {{
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    color: var(--text);
-    user-select: none;
-  }}
-  .radio-pill input {{ accent-color: var(--green); cursor: pointer; }}
+  .topbar {{ display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
+  .title {{ font-size: 15px; font-weight: 700; }}
+  .sub {{ font-size: 11px; color: #9ca3af; margin-top: 1px; }}
+  .controls {{ display: flex; align-items: center; gap: 10px; font-size: 12px; flex-wrap: wrap; }}
+  .pill {{ display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; color: #d1d5db; }}
+  .pill input {{ accent-color: #66bb6a; cursor: pointer; }}
   .btn {{
-    background: #232834;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 6px 12px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease;
+    background: #232834; color: #e5e7eb; border: 1px solid #2e3545; border-radius: 5px;
+    padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
   }}
-  .btn:hover {{ background: #2d3444; }}
-  .chart-wrap {{
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 12px;
-    flex: 1;
-    min-height: 500px;
-    display: flex;
+  .btn:hover {{ background: #2e3647; }}
+  .stage {{
+    position: relative; background: #1a1d24; border: 1px solid #282e3b;
+    border-radius: 8px; height: 310px; width: 100%; overflow: hidden;
   }}
-  #chart {{ width: 100%; height: 520px; }}
-  .stats-grid {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
+  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
+  .legend {{
+    position: absolute; top: 8px; left: 74px; display: flex; gap: 14px; font-size: 11px;
+    background: rgba(20,22,26,0.78); padding: 4px 8px; border-radius: 5px; pointer-events: none;
   }}
-  .stat-card {{
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 10px 16px;
-    min-width: 140px;
+  .dot {{ display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; border-radius: 2px; }}
+  .tip {{
+    position: absolute; pointer-events: none; display: none;
+    background: rgba(15,18,24,0.94); border: 1px solid #374151; border-radius: 6px;
+    padding: 7px 10px; font-size: 11px; line-height: 1.5; z-index: 10; min-width: 175px;
   }}
-  .stat-label {{ font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }}
-  .stat-val {{ font-size: 18px; font-weight: 700; margin-top: 3px; }}
-  .pos {{ color: var(--green); }}
-  .neg {{ color: #f87171; }}
+  .stats {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+  .card {{
+    background: #1a1d24; border: 1px solid #282e3b; border-radius: 6px;
+    padding: 6px 11px; min-width: 102px; flex: 1 1 102px;
+  }}
+  .k {{ font-size: 10px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; }}
+  .v {{ font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+  .pos {{ color: #66bb6a; }} .neg {{ color: #f87171; }}
 </style>
 </head>
 <body>
   <div class="topbar">
     <div>
       <div class="title">{safe_title}</div>
-      <div class="subtitle">{html_lib.escape(symbol.upper())} &middot; {n_trades} Trades &middot; Starting Equity ${starting_equity:,.0f}</div>
+      <div class="sub">{html_lib.escape(symbol.upper())} &middot; {n_trades} Trades &middot; Start ${starting_equity:,.0f} &middot; Scroll to zoom, drag to pan</div>
     </div>
     <div class="controls">
-      <label class="radio-pill"><input type="radio" name="mode" value="mtm" checked onchange="renderChart(true)"> Marked To Market</label>
-      <label class="radio-pill"><input type="radio" name="mode" value="closed" onchange="renderChart(true)"> Closed Trades</label>
-      <button class="btn" onclick="renderChart(true)">&#9654; Replay</button>
+      <label class="pill"><input type="radio" name="mode" value="mtm" checked onchange="startAnim()"> Marked To Market</label>
+      <label class="pill"><input type="radio" name="mode" value="closed" onchange="startAnim()"> Closed Trades</label>
+      <button class="btn" onclick="resetZoom()">Reset</button>
+      <button class="btn" onclick="startAnim()">&#9654; Replay</button>
     </div>
   </div>
-
-  <div class="chart-wrap">
-    <div id="chart"></div>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#66bb6a"></i><span id="leg-strat">Strategy (OOS, MTM)</span></span>
+      <span><i class="dot" style="background:#38bdf8"></i>Buy &amp; Hold</span>
+    </div>
+    <div class="tip" id="tip"></div>
   </div>
-
-  <div class="stats-grid">
-    <div class="stat-card"><div class="stat-label">Net Profit</div><div class="stat-val {'pos' if profit >= 0 else 'neg'}">${profit:,.2f}</div></div>
-    <div class="stat-card"><div class="stat-label">Max Drawdown</div><div class="stat-val neg">${max_dd:,.2f}</div></div>
-    <div class="stat-card"><div class="stat-label">Sharpe Ratio</div><div class="stat-val">{sharpe:.2f}</div></div>
-    <div class="stat-card"><div class="stat-label">Ret / DD</div><div class="stat-val {'pos' if ret_dd >= 2 else ''}">{ret_dd:.2f}</div></div>
-    <div class="stat-card"><div class="stat-label">Win Rate</div><div class="stat-val">{win_rate:.2f}%</div></div>
-    <div class="stat-card"><div class="stat-label">Profit Factor</div><div class="stat-val">{pf:.2f}</div></div>
-    <div class="stat-card"><div class="stat-label">Variance</div><div class="stat-val">{variance:.3f}</div></div>
+  <div class="stats">
+    <div class="card"><div class="k">Net Profit</div><div class="v {'pos' if profit >= 0 else 'neg'}">${profit:,.2f}</div></div>
+    <div class="card"><div class="k">Max DD</div><div class="v neg">${max_dd:,.2f}</div></div>
+    <div class="card"><div class="k">Sharpe</div><div class="v">{sharpe:.2f}</div></div>
+    <div class="card"><div class="k">Ret/DD</div><div class="v {'pos' if ret_dd >= 2 else ''}">{ret_dd:.2f}</div></div>
+    <div class="card"><div class="k">Win Rate</div><div class="v">{win_rate:.1f}%</div></div>
+    <div class="card"><div class="k">PF</div><div class="v">{pf:.2f}</div></div>
+    <div class="card"><div class="k">Variance</div><div class="v">{variance:.3f}</div></div>
   </div>
 
 <script>
-const DATA = {payload};
-const chart = echarts.init(document.getElementById('chart'), null, {{ renderer: 'canvas' }});
+const D = {payload};
+const N = D.dates.length;
+const cv = document.getElementById('cv');
+const stage = document.getElementById('stage');
+const tip = document.getElementById('tip');
+const ctx = cv.getContext('2d');
+const PAD = {{ l: 68, r: 16, t: 22, b: 28 }};
 
-function renderChart(animate) {{
-  const mode = document.querySelector('input[name="mode"]:checked').value;
-  const stratSeries = mode === 'mtm' ? DATA.mtm : DATA.closed;
-  const stratLabel = mode === 'mtm' ? 'Strategy (OOS, MTM)' : 'Strategy (Closed Trades)';
-  chart.clear();
-  chart.setOption({{
-    backgroundColor: 'transparent',
-    animation: animate,
-    animationDuration: 1800,
-    animationEasing: 'cubicOut',
-    tooltip: {{
-      trigger: 'axis',
-      backgroundColor: 'rgba(17, 20, 26, 0.94)',
-      borderColor: '#374151',
-      textStyle: {{ color: '#f3f4f6', fontSize: 12 }},
-      formatter: function(params) {{
-        if (!params || !params.length) return '';
-        let html = '<div style="font-weight:700;margin-bottom:4px">' + params[0].axisValue + '</div>';
-        let sVal = null, bVal = null;
-        params.forEach(p => {{
-          if (p.seriesIndex === 0) sVal = p.value;
-          if (p.seriesIndex === 1) bVal = p.value;
-          html += '<div>' + p.marker + ' ' + p.seriesName + ': <b>$' + Number(p.value).toLocaleString(undefined, {{minimumFractionDigits:2, maximumFractionDigits:2}}) + '</b></div>';
-        }});
-        if (sVal !== null && bVal !== null) {{
-          const diff = sVal - bVal;
-          const color = diff >= 0 ? '#66bb6a' : '#f87171';
-          html += '<div style="margin-top:4px;border-top:1px solid #374151;padding-top:4px;color:' + color + '">Alpha vs B&amp;H: <b>' + (diff >= 0 ? '+' : '') + '$' + diff.toLocaleString(undefined, {{minimumFractionDigits:2, maximumFractionDigits:2}}) + '</b></div>';
-        }}
-        return html;
-      }}
-    }},
-    legend: {{
-      top: 6,
-      left: 14,
-      textStyle: {{ color: '#d1d5db', fontSize: 13 }}
-    }},
-    grid: {{ left: 78, right: 26, top: 44, bottom: 72 }},
-    xAxis: {{
-      type: 'category',
-      data: DATA.dates,
-      axisLine: {{ lineStyle: {{ color: '#374151' }} }},
-      axisLabel: {{ color: '#9ca3af' }},
-      splitLine: {{ show: true, lineStyle: {{ color: '#222630' }} }}
-    }},
-    yAxis: {{
-      type: 'value',
-      scale: true,
-      name: 'Equity',
-      nameTextStyle: {{ color: '#9ca3af' }},
-      axisLabel: {{
-        color: '#9ca3af',
-        formatter: v => '$' + Number(v).toLocaleString()
-      }},
-      splitLine: {{ lineStyle: {{ color: '#222630' }} }}
-    }},
-    dataZoom: [
-      {{ type: 'inside', start: 0, end: 100 }},
-      {{ type: 'slider', height: 22, bottom: 14, borderColor: '#2a2f3a', fillerColor: 'rgba(102,187,106,0.18)', textStyle: {{ color: '#9ca3af' }} }}
-    ],
-    series: [
-      {{
-        name: stratLabel,
-        type: 'line',
-        data: stratSeries,
-        showSymbol: false,
-        step: mode === 'closed' ? 'end' : false,
-        lineStyle: {{ color: '#66bb6a', width: 2.2 }},
-        itemStyle: {{ color: '#66bb6a' }},
-        areaStyle: {{
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            {{ offset: 0, color: 'rgba(102, 187, 106, 0.20)' }},
-            {{ offset: 1, color: 'rgba(102, 187, 106, 0.00)' }}
-          ])
-        }}
-      }},
-      {{
-        name: 'Buy & Hold',
-        type: 'line',
-        data: DATA.buy_hold,
-        showSymbol: false,
-        lineStyle: {{ color: '#38bdf8', width: 1.8 }},
-        itemStyle: {{ color: '#38bdf8' }}
-      }}
-    ]
-  }});
+let vStart = 0, vEnd = Math.max(1, N - 1);
+let prog = 1.0, animId = null, hoverIdx = -1, dragX = null, dragStart = 0, dragEnd = 0;
+
+function getMode() {{ return document.querySelector('input[name="mode"]:checked').value; }}
+function fmtMoney(v) {{ return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString(undefined, {{minimumFractionDigits:2, maximumFractionDigits:2}}); }}
+
+function draw() {{
+  const dpr = window.devicePixelRatio || 1;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (N < 2) return;
+
+  const mode = getMode();
+  document.getElementById('leg-strat').textContent = mode === 'mtm' ? 'Strategy (OOS, MTM)' : 'Strategy (Closed Trades)';
+  const sArr = mode === 'mtm' ? D.mtm : D.closed;
+  const bArr = D.buy_hold;
+
+  const i0 = Math.max(0, Math.floor(vStart));
+  const i1 = Math.min(N - 1, Math.ceil(vEnd));
+  const span = Math.max(1, i1 - i0);
+  const drawLimit = i0 + Math.max(1, Math.floor(span * prog));
+
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = i0; i <= i1; i++) {{
+    if (sArr[i] < minY) minY = sArr[i];
+    if (sArr[i] > maxY) maxY = sArr[i];
+    if (bArr[i] < minY) minY = bArr[i];
+    if (bArr[i] > maxY) maxY = bArr[i];
+  }}
+  const yPad = (maxY - minY) * 0.08 || 1000;
+  minY -= yPad; maxY += yPad;
+
+  const plotW = W - PAD.l - PAD.r, plotH = H - PAD.t - PAD.b;
+  const xOf = i => PAD.l + ((i - i0) / span) * plotW;
+  const yOf = v => PAD.t + (1 - (v - minY) / (maxY - minY)) * plotH;
+
+  // Gridlines
+  ctx.strokeStyle = '#242936'; ctx.lineWidth = 1; ctx.fillStyle = '#9ca3af'; ctx.font = '10px sans-serif';
+  for (let g = 0; g <= 4; g++) {{
+    const val = minY + (maxY - minY) * (g / 4);
+    const y = yOf(val);
+    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(W - PAD.r, y); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText('$' + Math.round(val).toLocaleString(), PAD.l - 6, y);
+  }}
+  const xTicks = Math.min(6, span);
+  for (let t = 0; t <= xTicks; t++) {{
+    const idx = Math.round(i0 + (span * t) / xTicks);
+    const x = xOf(idx);
+    ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, H - PAD.b); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(D.dates[idx].slice(0, 7), x, H - PAD.b + 6);
+  }}
+
+  // Buy & Hold line
+  ctx.beginPath();
+  for (let i = i0; i <= drawLimit; i++) {{
+    const x = xOf(i), y = yOf(bArr[i]);
+    if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }}
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 1.6; ctx.stroke();
+
+  // Strategy area + line
+  ctx.beginPath();
+  for (let i = i0; i <= drawLimit; i++) {{
+    const x = xOf(i), y = yOf(sArr[i]);
+    if (i === i0) ctx.moveTo(x, y);
+    else {{
+      if (mode === 'closed') ctx.lineTo(x, yOf(sArr[i - 1]));
+      ctx.lineTo(x, y);
+    }}
+  }}
+  ctx.strokeStyle = '#66bb6a'; ctx.lineWidth = 2.1; ctx.stroke();
+
+  const grad = ctx.createLinearGradient(0, PAD.t, 0, H - PAD.b);
+  grad.addColorStop(0, 'rgba(102,187,106,0.20)');
+  grad.addColorStop(1, 'rgba(102,187,106,0.00)');
+  ctx.lineTo(xOf(drawLimit), H - PAD.b);
+  ctx.lineTo(xOf(i0), H - PAD.b);
+  ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+
+  // Hover crosshair
+  if (hoverIdx >= i0 && hoverIdx <= drawLimit) {{
+    const hx = xOf(hoverIdx);
+    ctx.strokeStyle = 'rgba(229,231,235,0.35)'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(hx, PAD.t); ctx.lineTo(hx, H - PAD.b); ctx.stroke();
+    ctx.setLineDash([]);
+    [[sArr[hoverIdx], '#66bb6a'], [bArr[hoverIdx], '#38bdf8']].forEach(([val, col]) => {{
+      ctx.beginPath(); ctx.arc(hx, yOf(val), 4, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    }});
+  }}
 }}
 
-window.addEventListener('resize', () => chart.resize());
-renderChart(true);
+function startAnim() {{
+  if (animId) cancelAnimationFrame(animId);
+  const t0 = performance.now(), dur = 1400;
+  function step(now) {{
+    const u = Math.min(1, (now - t0) / dur);
+    prog = 1 - Math.pow(1 - u, 3);
+    draw();
+    if (u < 1) animId = requestAnimationFrame(step);
+  }}
+  animId = requestAnimationFrame(step);
+}}
+
+function resetZoom() {{ vStart = 0; vEnd = Math.max(1, N - 1); draw(); }}
+
+cv.addEventListener('mousemove', e => {{
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left;
+  const plotW = r.width - PAD.l - PAD.r;
+  if (dragX !== null) {{
+    const dx = ((dragX - mx) / plotW) * (dragEnd - dragStart);
+    let ns = dragStart + dx, ne = dragEnd + dx;
+    if (ns < 0) {{ ne -= ns; ns = 0; }}
+    if (ne > N - 1) {{ ns -= (ne - (N - 1)); ne = N - 1; }}
+    vStart = Math.max(0, ns); vEnd = Math.min(N - 1, ne);
+    draw(); return;
+  }}
+  const i0 = Math.floor(vStart), i1 = Math.ceil(vEnd);
+  const idx = Math.round(i0 + ((mx - PAD.l) / plotW) * (i1 - i0));
+  if (idx >= i0 && idx <= i1 && mx >= PAD.l && mx <= r.width - PAD.r) {{
+    hoverIdx = idx;
+    const mode = getMode();
+    const sv = (mode === 'mtm' ? D.mtm : D.closed)[idx], bv = D.buy_hold[idx], alpha = sv - bv;
+    tip.innerHTML = `<div style="font-weight:700;margin-bottom:2px">${{D.dates[idx]}}</div>`
+      + `<div><span style="color:#66bb6a">&#9679;</span> Strategy: <b>${{fmtMoney(sv)}}</b></div>`
+      + `<div><span style="color:#38bdf8">&#9679;</span> Buy &amp; Hold: <b>${{fmtMoney(bv)}}</b></div>`
+      + `<div style="border-top:1px solid #374151;margin-top:3px;padding-top:3px;color:${{alpha>=0?'#66bb6a':'#f87171'}}">Alpha: <b>${{(alpha>=0?'+':'')+fmtMoney(alpha)}}</b></div>`;
+    tip.style.display = 'block';
+    const left = Math.min(r.width - 190, Math.max(PAD.l + 8, mx + 12));
+    tip.style.left = left + 'px'; tip.style.top = '12px';
+    draw();
+  }} else {{
+    hoverIdx = -1; tip.style.display = 'none'; draw();
+  }}
+}});
+cv.addEventListener('mouseleave', () => {{ dragX = null; hoverIdx = -1; tip.style.display = 'none'; draw(); }});
+cv.addEventListener('mousedown', e => {{ dragX = e.clientX - cv.getBoundingClientRect().left; dragStart = vStart; dragEnd = vEnd; }});
+window.addEventListener('mouseup', () => {{ dragX = null; }});
+cv.addEventListener('wheel', e => {{
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, plotW = r.width - PAD.l - PAD.r;
+  const frac = Math.max(0, Math.min(1, (mx - PAD.l) / plotW));
+  const curSpan = vEnd - vStart;
+  const factor = e.deltaY > 0 ? 1.18 : 0.84;
+  const newSpan = Math.max(15, Math.min(N - 1, curSpan * factor));
+  const anchor = vStart + curSpan * frac;
+  vStart = Math.max(0, anchor - newSpan * frac);
+  vEnd = Math.min(N - 1, vStart + newSpan);
+  draw();
+}}, {{ passive: false }});
+window.addEventListener('resize', draw);
+startAnim();
 </script>
 </body>
 </html>"""
@@ -360,9 +382,8 @@ def build_ohlcv_trades_html(
     symbol: str,
     title: str = "Visual Trades on OHLCV",
 ) -> str:
-    """Render an interactive TradingView Lightweight Charts v4 candlestick chart with Long/Short trade markers."""
+    """Zero-CDN interactive HiDPI Canvas OHLCV candlestick chart with Long/Short trade markers & ledger."""
     df_s = df.sort_values("Date").reset_index(drop=True)
-    # Trim to relevant date range around trades (+20 warmup bars) if trades exist
     if trades:
         first_dt = pd.Timestamp(min(t["entry_time"] for t in trades))
         last_dt = pd.Timestamp(max(t["exit_time"] for t in trades))
@@ -373,61 +394,52 @@ def build_ohlcv_trades_html(
     else:
         sub = df_s
 
-    # Use UNIX timestamps (seconds) so both Daily and Intraday bars work cleanly
-    candles = []
-    volumes = []
-    date_to_ts: Dict[str, int] = {}
-    for _, row in sub.iterrows():
-        ts = int(pd.Timestamp(row["Date"]).timestamp())
-        day_key = pd.Timestamp(row["Date"]).strftime("%Y-%m-%d")
-        full_key = pd.Timestamp(row["Date"]).strftime("%Y-%m-%d %H:%M:%S")
-        date_to_ts[full_key] = ts
-        date_to_ts[day_key] = ts
-        o, h, l, c = float(row["Open"]), float(row["High"]), float(row["Low"]), float(row["Close"])
-        v = float(row.get("Volume", 0.0))
-        candles.append({"time": ts, "open": round(o, 4), "high": round(h, 4), "low": round(l, 4), "close": round(c, 4)})
-        volumes.append({"time": ts, "value": round(v, 2), "color": "rgba(34,197,94,0.28)" if c >= o else "rgba(239,68,68,0.28)"})
+    bars = []
+    date_to_idx: Dict[str, int] = {}
+    for bi, row in sub.iterrows():
+        dt = pd.Timestamp(row["Date"])
+        d_full = dt.strftime("%Y-%m-%d %H:%M:%S")
+        d_day = dt.strftime("%Y-%m-%d")
+        date_to_idx[d_full] = bi
+        date_to_idx[d_day] = bi
+        bars.append([
+            d_day,
+            round(float(row["Open"]), 2),
+            round(float(row["High"]), 2),
+            round(float(row["Low"]), 2),
+            round(float(row["Close"]), 2),
+            round(float(row.get("Volume", 0.0)), 0),
+        ])
 
-    markers = []
     ledger = []
+    ts_arr = sub["Date"].to_numpy()
+    n_bars = len(bars)
     for i, t in enumerate(trades, start=1):
         et_str = str(t["entry_time"])
         xt_str = str(t["exit_time"])
-        e_ts = date_to_ts.get(et_str) or date_to_ts.get(et_str[:10]) or int(pd.Timestamp(et_str).timestamp())
-        x_ts = date_to_ts.get(xt_str) or date_to_ts.get(xt_str[:10]) or int(pd.Timestamp(xt_str).timestamp())
+        e_idx = date_to_idx.get(et_str)
+        if e_idx is None:
+            e_idx = date_to_idx.get(et_str[:10])
+        if e_idx is None and n_bars > 0:
+            e_idx = min(n_bars - 1, int(np.searchsorted(ts_arr, pd.Timestamp(et_str).to_datetime64(), side="left")))
+        x_idx = date_to_idx.get(xt_str)
+        if x_idx is None:
+            x_idx = date_to_idx.get(xt_str[:10])
+        if x_idx is None and n_bars > 0:
+            x_idx = min(n_bars - 1, int(np.searchsorted(ts_arr, pd.Timestamp(xt_str).to_datetime64(), side="left")))
         is_long = str(t.get("side", "Long")).lower().startswith("l")
-        pnl = float(t.get("net_pnl", 0.0))
-        win = pnl > 0
-
-        markers.append({
-            "time": e_ts,
-            "position": "belowBar" if is_long else "aboveBar",
-            "color": "#22c55e" if is_long else "#ef4444",
-            "shape": "arrowUp" if is_long else "arrowDown",
-            "text": f"{'L' if is_long else 'S'}#{i}",
-        })
-        markers.append({
-            "time": x_ts,
-            "position": "aboveBar" if is_long else "belowBar",
-            "color": "#38bdf8" if win else "#f59e0b",
-            "shape": "circle",
-            "text": f"{'+' if pnl >= 0 else ''}${pnl:,.0f}",
-        })
         ledger.append({
             "idx": i,
             "side": "Long" if is_long else "Short",
-            "entry_time": et_str[:16],
-            "exit_time": xt_str[:16],
-            "entry_ts": e_ts,
-            "exit_ts": x_ts,
-            "entry_price": float(t["entry_price"]),
-            "exit_price": float(t["exit_price"]),
-            "pnl": round(pnl, 2),
+            "et": et_str[:10],
+            "xt": xt_str[:10],
+            "ei": int(e_idx or 0),
+            "xi": int(x_idx or 0),
+            "ep": round(float(t["entry_price"]), 2),
+            "xp": round(float(t["exit_price"]), 2),
+            "pnl": round(float(t.get("net_pnl", 0.0)), 2),
             "reason": str(t.get("exit_reason", "")),
         })
-
-    # Lightweight Charts requires markers sorted strictly ascending by time
-    markers.sort(key=lambda m: m["time"])
 
     safe_title = html_lib.escape(title)
     return f"""<!DOCTYPE html>
@@ -436,191 +448,243 @@ def build_ohlcv_trades_html(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{safe_title} — StratGen</title>
-<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
-  :root {{
-    --bg: #111318;
-    --panel: #181c23;
-    --border: #272d38;
-    --text: #e5e7eb;
-    --muted: #9ca3af;
-    --green: #22c55e;
-    --red: #ef4444;
-  }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    background: var(--bg);
-    color: var(--text);
+    background: #111318; color: #e5e7eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    height: 100vh;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    height: 430px; display: flex; flex-direction: column; overflow: hidden;
   }}
-  .header {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 18px;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
+  .hdr {{
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+    padding: 8px 12px; border-bottom: 1px solid #262c38; background: #171b22;
   }}
-  .title {{ font-size: 16px; font-weight: 700; }}
-  .sub {{ font-size: 12px; color: var(--muted); }}
-  .filters {{ display: flex; gap: 8px; }}
+  .title {{ font-size: 13px; font-weight: 700; }}
+  .ohlc {{ font-size: 11px; color: #9ca3af; font-family: ui-monospace, monospace; }}
+  .filters {{ display: flex; gap: 5px; }}
   .btn {{
-    background: #232834;
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 10px;
-    font-size: 12px;
-    cursor: pointer;
+    background: #222834; color: #d1d5db; border: 1px solid #2f3747; border-radius: 4px;
+    padding: 3px 8px; font-size: 11px; cursor: pointer;
   }}
-  .btn.active, .btn:hover {{ background: #2e3647; border-color: #4b5563; }}
-  .main {{
-    flex: 1;
-    display: grid;
-    grid-template-columns: 1fr 330px;
-    min-height: 0;
+  .btn.active, .btn:hover {{ background: #2f384a; color: #fff; }}
+  .main {{ flex: 1; display: grid; grid-template-columns: 1fr 245px; min-height: 0; }}
+  .stage {{ position: relative; width: 100%; height: 100%; overflow: hidden; }}
+  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
+  .side {{
+    border-left: 1px solid #262c38; background: #161a21; display: flex; flex-direction: column; min-height: 0;
   }}
-  #chart-container {{ width: 100%; height: 100%; }}
-  .sidebar {{
-    border-left: 1px solid var(--border);
-    background: var(--panel);
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
+  .side-h {{
+    padding: 6px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
+    text-transform: uppercase; border-bottom: 1px solid #262c38;
   }}
-  .sidebar-head {{
-    padding: 10px 12px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--muted);
-    text-transform: uppercase;
-    border-bottom: 1px solid var(--border);
+  .list {{ overflow-y: auto; flex: 1; }}
+  .row {{
+    padding: 6px 10px; border-bottom: 1px solid #1f2430; cursor: pointer;
+    font-size: 11px; display: flex; justify-content: space-between; align-items: center;
   }}
-  .trade-list {{
-    overflow-y: auto;
-    flex: 1;
-  }}
-  .trade-row {{
-    padding: 9px 12px;
-    border-bottom: 1px solid #202530;
-    cursor: pointer;
-    font-size: 12px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    transition: background 0.12s ease;
-  }}
-  .trade-row:hover {{ background: #232936; }}
-  .badge {{
-    display: inline-block;
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-size: 10px;
-    font-weight: 700;
-    margin-right: 5px;
-  }}
-  .badge.long {{ background: rgba(34,197,94,0.18); color: #4ade80; }}
-  .badge.short {{ background: rgba(239,68,68,0.18); color: #f87171; }}
-  .pnl-pos {{ color: #4ade80; font-weight: 700; }}
-  .pnl-neg {{ color: #f87171; font-weight: 700; }}
-  .meta {{ font-size: 11px; color: var(--muted); margin-top: 2px; }}
+  .row:hover {{ background: #222836; }}
+  .b {{ padding: 1px 5px; border-radius: 3px; font-size: 9px; font-weight: 700; margin-right: 4px; }}
+  .b.l {{ background: rgba(34,197,94,0.18); color: #4ade80; }}
+  .b.s {{ background: rgba(239,68,68,0.18); color: #f87171; }}
+  .pos {{ color: #4ade80; font-weight: 700; }} .neg {{ color: #f87171; font-weight: 700; }}
+  .m {{ font-size: 10px; color: #8b95a5; margin-top: 1px; }}
+  @media (max-width: 640px) {{ .main {{ grid-template-columns: 1fr; }} .side {{ display: none; }} }}
 </style>
 </head>
 <body>
-  <div class="header">
+  <div class="hdr">
     <div>
-      <div class="title">{safe_title} ({html_lib.escape(symbol.upper())})</div>
-      <div class="sub">{len(candles)} OHLCV Bars &middot; {len(ledger)} Trades &middot; Click any trade to zoom</div>
+      <div class="title">{safe_title} ({html_lib.escape(symbol.upper())}) &middot; {len(ledger)} Trades</div>
+      <div class="ohlc" id="ohlc">Hover bars to inspect OHLCV &middot; Scroll to zoom, drag to pan</div>
     </div>
     <div class="filters">
-      <button class="btn active" onclick="filterTrades('all', this)">All</button>
-      <button class="btn" onclick="filterTrades('Long', this)">Long</button>
-      <button class="btn" onclick="filterTrades('Short', this)">Short</button>
-      <button class="btn" onclick="filterTrades('win', this)">Winners</button>
-      <button class="btn" onclick="filterTrades('loss', this)">Losers</button>
-      <button class="btn" onclick="chart.timeScale().fitContent()">Fit All</button>
+      <button class="btn active" onclick="filt('all',this)">All</button>
+      <button class="btn" onclick="filt('Long',this)">L</button>
+      <button class="btn" onclick="filt('Short',this)">S</button>
+      <button class="btn" onclick="filt('win',this)">Win</button>
+      <button class="btn" onclick="filt('loss',this)">Loss</button>
+      <button class="btn" onclick="fitAll()">Fit</button>
     </div>
   </div>
   <div class="main">
-    <div id="chart-container"></div>
-    <div class="sidebar">
-      <div class="sidebar-head">Trade Ledger ({len(ledger)})</div>
-      <div class="trade-list" id="trade-list"></div>
+    <div class="stage" id="stage"><canvas id="cv"></canvas></div>
+    <div class="side">
+      <div class="side-h">Trade Ledger (Click to Zoom)</div>
+      <div class="list" id="list"></div>
     </div>
   </div>
 
 <script>
-const CANDLES = {json.dumps(candles)};
-const VOLUMES = {json.dumps(volumes)};
-const MARKERS = {json.dumps(markers)};
+const BARS = {json.dumps(bars)};
 const LEDGER = {json.dumps(ledger)};
+const N = BARS.length;
+const cv = document.getElementById('cv'), stage = document.getElementById('stage'), ohlcEl = document.getElementById('ohlc');
+const ctx = cv.getContext('2d');
+const PAD = {{ l: 10, r: 62, t: 16, b: 24 }};
 
-const container = document.getElementById('chart-container');
-const chart = LightweightCharts.createChart(container, {{
-  layout: {{ background: {{ color: '#111318' }}, textColor: '#9ca3af' }},
-  grid: {{ vertLines: {{ color: '#1d222c' }}, horzLines: {{ color: '#1d222c' }} }},
-  crosshair: {{ mode: LightweightCharts.CrosshairMode.Normal }},
-  timeScale: {{ borderColor: '#272d38', timeVisible: true }},
-  rightPriceScale: {{ borderColor: '#272d38' }},
-}});
+let vStart = Math.max(0, N - 160), vEnd = Math.max(1, N - 1);
+let hoverIdx = -1, dragX = null, dStart = 0, dEnd = 0;
 
-const candleSeries = chart.addCandlestickSeries({{
-  upColor: '#22c55e',
-  downColor: '#ef4444',
-  borderUpColor: '#22c55e',
-  borderDownColor: '#ef4444',
-  wickUpColor: '#22c55e',
-  wickDownColor: '#ef4444',
-}});
-candleSeries.setData(CANDLES);
-candleSeries.setMarkers(MARKERS);
-
-const volSeries = chart.addHistogramSeries({{
-  priceFormat: {{ type: 'volume' }},
-  priceScaleId: '',
-}});
-volSeries.priceScale().applyOptions({{ scaleMargins: {{ top: 0.82, bottom: 0 }} }});
-volSeries.setData(VOLUMES);
-chart.timeScale().fitContent();
-
-function jumpToTrade(entryTs, exitTs) {{
-  const span = Math.max(86400 * 14, (exitTs - entryTs) * 3);
-  chart.timeScale().setVisibleRange({{ from: entryTs - span, to: exitTs + span }});
+function fitAll() {{ vStart = 0; vEnd = Math.max(1, N - 1); draw(); }}
+function jump(ei, xi) {{
+  const span = Math.max(24, (xi - ei) * 4);
+  const mid = (ei + xi) / 2;
+  vStart = Math.max(0, mid - span / 2);
+  vEnd = Math.min(N - 1, vStart + span);
+  draw();
 }}
 
-function renderLedger(list) {{
-  const el = document.getElementById('trade-list');
-  el.innerHTML = list.map(t => `
-    <div class="trade-row" onclick="jumpToTrade(${{t.entry_ts}}, ${{t.exit_ts}})">
+function draw() {{
+  const dpr = window.devicePixelRatio || 1;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (N < 1) return;
+
+  const i0 = Math.max(0, Math.floor(vStart)), i1 = Math.min(N - 1, Math.ceil(vEnd));
+  const span = Math.max(1, i1 - i0 + 1);
+  let minP = Infinity, maxP = -Infinity, maxV = 1;
+  for (let i = i0; i <= i1; i++) {{
+    if (BARS[i][3] < minP) minP = BARS[i][3];
+    if (BARS[i][2] > maxP) maxP = BARS[i][2];
+    if (BARS[i][5] > maxV) maxV = BARS[i][5];
+  }}
+  const pPad = (maxP - minP) * 0.08 || 10;
+  minP -= pPad; maxP += pPad;
+
+  const plotW = W - PAD.l - PAD.r, plotH = H - PAD.t - PAD.b;
+  const step = plotW / span;
+  const cw = Math.max(1.5, Math.min(12, step * 0.65));
+  const xOf = i => PAD.l + (i - i0 + 0.5) * step;
+  const yOf = p => PAD.t + (1 - (p - minP) / (maxP - minP)) * (plotH * 0.86);
+
+  // Grid
+  ctx.strokeStyle = '#1e2430'; ctx.lineWidth = 1; ctx.fillStyle = '#8b95a5'; ctx.font = '10px sans-serif';
+  for (let g = 0; g <= 4; g++) {{
+    const p = minP + (maxP - minP) * (g / 4), y = yOf(p);
+    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(W - PAD.r, y); ctx.stroke();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(p.toFixed(0), W - PAD.r + 5, y);
+  }}
+  const xTicks = Math.min(5, span);
+  for (let t = 0; t <= xTicks; t++) {{
+    const idx = Math.min(N - 1, Math.round(i0 + ((i1 - i0) * t) / Math.max(1, xTicks)));
+    const x = xOf(idx);
+    ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, H - PAD.b); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText(BARS[idx][0].slice(2), x, H - PAD.b + 5);
+  }}
+
+  // Volume + Candles
+  const volBase = H - PAD.b, volH = plotH * 0.14;
+  for (let i = i0; i <= i1; i++) {{
+    const [, o, h, l, c, v] = BARS[i];
+    const x = xOf(i), up = c >= o;
+    const vh = (v / maxV) * volH;
+    ctx.fillStyle = up ? 'rgba(34,197,94,0.22)' : 'rgba(239,68,68,0.22)';
+    ctx.fillRect(x - cw / 2, volBase - vh, cw, vh);
+
+    ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
+    ctx.fillStyle = up ? '#22c55e' : '#ef4444';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, yOf(h)); ctx.lineTo(x, yOf(l)); ctx.stroke();
+    const yO = yOf(o), yC = yOf(c);
+    ctx.fillRect(x - cw / 2, Math.min(yO, yC), cw, Math.max(1.2, Math.abs(yC - yO)));
+  }}
+
+  // Trade markers & dotted connectors
+  LEDGER.forEach(t => {{
+    if (t.xi < i0 || t.ei > i1) return;
+    const ex = xOf(t.ei), ey = yOf(t.ep), xx = xOf(t.xi), xy = yOf(t.xp);
+    const isL = t.side === 'Long', win = t.pnl > 0;
+
+    ctx.strokeStyle = win ? 'rgba(56,189,248,0.55)' : 'rgba(245,158,11,0.55)';
+    ctx.setLineDash([3, 3]); ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(xx, xy); ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (t.ei >= i0 && t.ei <= i1) {{
+      const my = isL ? yOf(BARS[t.ei][3]) + 10 : yOf(BARS[t.ei][2]) - 10;
+      ctx.fillStyle = isL ? '#22c55e' : '#ef4444';
+      ctx.beginPath();
+      if (isL) {{ ctx.moveTo(ex, my - 5); ctx.lineTo(ex - 4.5, my + 3); ctx.lineTo(ex + 4.5, my + 3); }}
+      else {{ ctx.moveTo(ex, my + 5); ctx.lineTo(ex - 4.5, my - 3); ctx.lineTo(ex + 4.5, my - 3); }}
+      ctx.closePath(); ctx.fill();
+    }}
+    if (t.xi >= i0 && t.xi <= i1) {{
+      ctx.beginPath(); ctx.arc(xx, xy, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = win ? '#38bdf8' : '#f59e0b'; ctx.fill();
+      if (span <= 90) {{
+        ctx.fillStyle = win ? '#38bdf8' : '#f59e0b'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText((t.pnl >= 0 ? '+' : '') + '$' + Math.round(t.pnl).toLocaleString(), xx, xy - 8);
+      }}
+    }}
+  }});
+
+  if (hoverIdx >= i0 && hoverIdx <= i1) {{
+    const hx = xOf(hoverIdx);
+    ctx.strokeStyle = 'rgba(229,231,235,0.3)'; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(hx, PAD.t); ctx.lineTo(hx, H - PAD.b); ctx.stroke();
+    ctx.setLineDash([]);
+  }}
+}}
+
+function renderList(arr) {{
+  document.getElementById('list').innerHTML = arr.map(t => `
+    <div class="row" onclick="jump(${{t.ei}},${{t.xi}})">
       <div>
-        <span class="badge ${{t.side.toLowerCase()}}">${{t.side}} #${{t.idx}}</span>
-        <span>${{t.entry_time.slice(0,10)}}</span>
-        <div class="meta">${{t.entry_price.toFixed(2)}} &rarr; ${{t.exit_price.toFixed(2)}} &middot; ${{t.reason}}</div>
+        <span class="b ${{t.side==='Long'?'l':'s'}}">${{t.side[0]}}#${{t.idx}}</span><span>${{t.et}}</span>
+        <div class="m">${{t.ep.toFixed(1)}} &rarr; ${{t.xp.toFixed(1)}}</div>
       </div>
-      <div class="${{t.pnl >= 0 ? 'pnl-pos' : 'pnl-neg'}}">${{t.pnl >= 0 ? '+' : ''}}$${{t.pnl.toLocaleString(undefined, {{minimumFractionDigits:2, maximumFractionDigits:2}})}}</div>
+      <div class="${{t.pnl>=0?'pos':'neg'}}">${{t.pnl>=0?'+':''}}$${{Math.round(t.pnl).toLocaleString()}}</div>
     </div>
   `).join('');
 }}
-
-function filterTrades(mode, btn) {{
+function filt(m, btn) {{
   document.querySelectorAll('.filters .btn').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  let filtered = LEDGER;
-  if (mode === 'Long' || mode === 'Short') filtered = LEDGER.filter(t => t.side === mode);
-  else if (mode === 'win') filtered = LEDGER.filter(t => t.pnl > 0);
-  else if (mode === 'loss') filtered = LEDGER.filter(t => t.pnl <= 0);
-  renderLedger(filtered);
+  let a = LEDGER;
+  if (m === 'Long' || m === 'Short') a = LEDGER.filter(t => t.side === m);
+  else if (m === 'win') a = LEDGER.filter(t => t.pnl > 0);
+  else if (m === 'loss') a = LEDGER.filter(t => t.pnl <= 0);
+  renderList(a);
 }}
 
-new ResizeObserver(() => {{
-  chart.applyOptions({{ width: container.clientWidth, height: container.clientHeight }});
-}}).observe(container);
-
-renderLedger(LEDGER);
+cv.addEventListener('mousemove', e => {{
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, plotW = r.width - PAD.l - PAD.r;
+  if (dragX !== null) {{
+    const dx = ((dragX - mx) / plotW) * (dEnd - dStart);
+    let ns = dStart + dx, ne = dEnd + dx;
+    if (ns < 0) {{ ne -= ns; ns = 0; }}
+    if (ne > N - 1) {{ ns -= (ne - (N - 1)); ne = N - 1; }}
+    vStart = Math.max(0, ns); vEnd = Math.min(N - 1, ne);
+    draw(); return;
+  }}
+  const i0 = Math.floor(vStart), i1 = Math.ceil(vEnd);
+  const idx = Math.floor(i0 + ((mx - PAD.l) / plotW) * (i1 - i0 + 1));
+  if (idx >= i0 && idx <= i1 && idx >= 0 && idx < N) {{
+    hoverIdx = idx;
+    const [d, o, h, l, c, v] = BARS[idx];
+    ohlcEl.textContent = `${{d}}  O:${{o}}  H:${{h}}  L:${{l}}  C:${{c}}  V:${{v.toLocaleString()}}`;
+    draw();
+  }}
+}});
+cv.addEventListener('mousedown', e => {{ dragX = e.clientX - cv.getBoundingClientRect().left; dStart = vStart; dEnd = vEnd; }});
+window.addEventListener('mouseup', () => {{ dragX = null; }});
+cv.addEventListener('mouseleave', () => {{ dragX = null; hoverIdx = -1; draw(); }});
+cv.addEventListener('wheel', e => {{
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, plotW = r.width - PAD.l - PAD.r;
+  const frac = Math.max(0, Math.min(1, (mx - PAD.l) / plotW));
+  const cur = vEnd - vStart, next = Math.max(18, Math.min(N - 1, cur * (e.deltaY > 0 ? 1.18 : 0.84)));
+  const anc = vStart + cur * frac;
+  vStart = Math.max(0, anc - next * frac); vEnd = Math.min(N - 1, vStart + next);
+  draw();
+}}, {{ passive: false }});
+window.addEventListener('resize', draw);
+renderList(LEDGER);
+draw();
 </script>
 </body>
 </html>"""
@@ -630,7 +694,7 @@ def build_monte_carlo_html(
     mc_result: Dict[str, Any],
     title: str = "Monte Carlo Simulation",
 ) -> str:
-    """Render an animated, interactive ECharts 5 Monte Carlo fan chart matching StratGenV3 Desktop."""
+    """Zero-CDN animated HiDPI Canvas Monte Carlo fan chart matching StratGenV3 Desktop."""
     cd = mc_result.get("chart_data") or {}
     sample_paths = cd.get("sample_paths") or []
     median_path = cd.get("median_path") or []
@@ -639,8 +703,6 @@ def build_monte_carlo_html(
     p95_path = cd.get("p95_path") or []
 
     n_steps = len(median_path) if median_path else (len(original_path) if original_path else 0)
-    x_labels = list(range(n_steps))
-
     med_profit = float(mc_result.get("median_net_profit", 0.0))
     med_dd = float(mc_result.get("median_max_drawdown", 0.0))
     med_ret_dd = float(mc_result.get("median_ret_dd", 0.0))
@@ -652,7 +714,6 @@ def build_monte_carlo_html(
 
     safe_title = html_lib.escape(title)
     payload = json.dumps({
-        "x": x_labels,
         "samples": sample_paths,
         "median": median_path,
         "original": original_path,
@@ -666,235 +727,225 @@ def build_monte_carlo_html(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{safe_title} — StratGen</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
 <style>
-  :root {{
-    --bg: #0b1220;
-    --panel: #0f172a;
-    --border: #1e293b;
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --gold: #facc15;
-    --cyan: #38bdf8;
-  }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
   body {{
-    background: var(--bg);
-    color: var(--text);
+    background: #0b1220; color: #f1f5f9;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    padding: 18px 22px;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    padding: 12px 14px; display: flex; flex-direction: column; gap: 10px;
   }}
-  .topbar {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-  }}
-  .controls {{ display: flex; align-items: center; gap: 12px; font-size: 13px; }}
-  .chk {{ display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--muted); }}
+  .top {{ display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }}
+  .ctrl {{ display: flex; align-items: center; gap: 10px; font-size: 11px; color: #94a3b8; }}
+  .chk {{ display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }}
   .chk input {{ accent-color: #22c55e; }}
   .btn {{
-    background: #1e293b;
-    color: var(--text);
-    border: 1px solid #334155;
-    border-radius: 6px;
-    padding: 6px 14px;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
+    background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 5px;
+    padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer;
   }}
   .btn:hover {{ background: #334155; }}
-  .center-title {{ text-align: center; }}
-  .center-title h1 {{ font-size: 20px; font-weight: 700; }}
-  .center-title p {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
-  .chart-wrap {{
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 12px;
-    flex: 1;
-    min-height: 490px;
+  .ttl {{ text-align: center; }}
+  .ttl h1 {{ font-size: 15px; font-weight: 700; }}
+  .ttl p {{ font-size: 11px; color: #94a3b8; }}
+  .stage {{
+    position: relative; background: #0f172a; border: 1px solid #1e293b;
+    border-radius: 8px; height: 300px; width: 100%; overflow: hidden;
   }}
-  #mc-chart {{ width: 100%; height: 500px; }}
-  .stats-box {{
-    background: rgba(15, 23, 42, 0.92);
-    border: 1px solid #334155;
-    border-radius: 10px;
-    padding: 12px 18px;
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 24px;
-    align-self: flex-start;
+  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
+  .tip {{
+    position: absolute; pointer-events: none; display: none;
+    background: rgba(11,18,32,0.95); border: 1px solid #334155; border-radius: 6px;
+    padding: 7px 10px; font-size: 11px; line-height: 1.5; z-index: 10; min-width: 170px;
   }}
-  .kv .k {{ font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px; }}
-  .kv .v {{ font-size: 17px; font-weight: 700; margin-top: 2px; }}
-  .gold {{ color: var(--gold); }}
-  .cyan {{ color: var(--cyan); }}
+  .stats {{
+    display: flex; flex-wrap: wrap; gap: 8px;
+  }}
+  .card {{
+    background: #0f172a; border: 1px solid #1e293b; border-radius: 6px;
+    padding: 6px 11px; min-width: 108px; flex: 1 1 108px;
+  }}
+  .k {{ font-size: 10px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.4px; }}
+  .v {{ font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+  .gold {{ color: #facc15; }} .cyan {{ color: #38bdf8; }}
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="controls">
+  <div class="top">
+    <div class="ctrl">
       <button class="btn" onclick="replay()">&#9654; Replay</button>
-      <label class="chk"><input type="checkbox" id="chk-band" checked onchange="replay()"> 5th–95th Envelope</label>
-      <label class="chk"><input type="checkbox" id="chk-loop"> Auto Loop</label>
+      <label class="chk"><input type="checkbox" id="band" checked onchange="draw()"> 5th–95th</label>
+      <label class="chk"><input type="checkbox" id="loop"> Loop</label>
     </div>
-    <div class="center-title">
+    <div class="ttl">
       <h1>{safe_title}</h1>
-      <p>{sims:,} OOS Simulations &middot; {trades_n} Trades &middot; Interactive Animated Reveal</p>
+      <p>{sims:,} OOS Simulations &middot; {trades_n} Trades</p>
     </div>
-    <div style="font-size:12px;color:var(--muted)">
-      <span style="color:var(--gold)">&#9644;</span> Median &nbsp;
-      <span style="color:var(--cyan)">&#9644;</span> Original OOS
+    <div style="font-size:11px;color:#94a3b8">
+      <span style="color:#facc15">&#9644;</span> Median &nbsp;
+      <span style="color:#38bdf8">&#9644;</span> Original OOS
     </div>
   </div>
-
-  <div class="chart-wrap">
-    <div id="mc-chart"></div>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="tip" id="tip"></div>
   </div>
-
-  <div class="stats-box">
-    <div class="kv"><div class="k">Median Profit</div><div class="v gold">${med_profit:,.2f}</div></div>
-    <div class="kv"><div class="k">Median Drawdown</div><div class="v">${med_dd:,.2f}</div></div>
-    <div class="kv"><div class="k">Median Ret/DD</div><div class="v gold">{med_ret_dd:.2f}</div></div>
-    <div class="kv"><div class="k">Median Variance</div><div class="v">{med_var:.3f}</div></div>
-    <div class="kv"><div class="k">95th Pct DD</div><div class="v">${p95_dd:,.2f}</div></div>
-    <div class="kv"><div class="k">Prob. of Ruin</div><div class="v">{ruin_pct:.2f}%</div></div>
+  <div class="stats">
+    <div class="card"><div class="k">Median Profit</div><div class="v gold">${med_profit:,.2f}</div></div>
+    <div class="card"><div class="k">Median DD</div><div class="v">${med_dd:,.2f}</div></div>
+    <div class="card"><div class="k">Median Ret/DD</div><div class="v gold">{med_ret_dd:.2f}</div></div>
+    <div class="card"><div class="k">Median Var</div><div class="v">{med_var:.3f}</div></div>
+    <div class="card"><div class="k">95th Pct DD</div><div class="v">${p95_dd:,.2f}</div></div>
+    <div class="card"><div class="k">Prob. Ruin</div><div class="v">{ruin_pct:.2f}%</div></div>
   </div>
 
 <script>
 const MC = {payload};
-const chart = echarts.init(document.getElementById('mc-chart'), null, {{ renderer: 'canvas' }});
-const PALETTE = ['#38bdf8','#34d399','#a78bfa','#f472b6','#fb923c','#60a5fa','#4ade80','#c084fc','#2dd4bf','#f87171'];
-let loopTimer = null;
+const N = MC.median.length || MC.original.length;
+const cv = document.getElementById('cv'), stage = document.getElementById('stage'), tip = document.getElementById('tip');
+const ctx = cv.getContext('2d');
+const PAL = ['#38bdf8','#34d399','#a78bfa','#f472b6','#fb923c','#60a5fa','#4ade80','#c084fc','#2dd4bf','#f87171'];
+const PAD = {{ l: 70, r: 16, t: 18, b: 28 }};
 
-function replay() {{
-  if (loopTimer) {{ clearTimeout(loopTimer); loopTimer = null; }}
-  const showBand = document.getElementById('chk-band').checked;
-  const series = [];
+let prog = 1.0, animId = null, loopId = null, hoverIdx = -1;
 
-  MC.samples.forEach((path, idx) => {{
-    series.push({{
-      name: 'Sim ' + (idx + 1),
-      type: 'line',
-      data: path,
-      showSymbol: false,
-      silent: true,
-      lineStyle: {{ color: PALETTE[idx % PALETTE.length], width: 1, opacity: 0.24 }},
-      animationDuration: 1800,
-      animationDelay: idx * 8
-    }});
-  }});
+let minY = Infinity, maxY = -Infinity;
+const allArrays = [...MC.samples, MC.median, MC.original, MC.p05, MC.p95];
+allArrays.forEach(a => a && a.forEach(v => {{ if (v < minY) minY = v; if (v > maxY) maxY = v; }}));
+const yPad = (maxY - minY) * 0.06 || 1000;
+minY -= yPad; maxY += yPad;
 
-  if (showBand && MC.p95.length && MC.p05.length) {{
-    series.push({{
-      name: '95th Percentile',
-      type: 'line',
-      data: MC.p95,
-      showSymbol: false,
-      lineStyle: {{ color: 'rgba(148, 163, 184, 0.55)', width: 1.2, type: 'dashed' }},
-      animationDuration: 2000
-    }});
-    series.push({{
-      name: '5th Percentile',
-      type: 'line',
-      data: MC.p05,
-      showSymbol: false,
-      lineStyle: {{ color: 'rgba(248, 113, 113, 0.55)', width: 1.2, type: 'dashed' }},
-      animationDuration: 2000
-    }});
+function fmt(v) {{ return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString(undefined, {{minimumFractionDigits:0, maximumFractionDigits:0}}); }}
+
+function drawPath(arr, limit, color, width, alpha, dash) {{
+  if (!arr || arr.length < 2) return;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  const plotW = W - PAD.l - PAD.r, plotH = H - PAD.t - PAD.b;
+  const xOf = i => PAD.l + (i / Math.max(1, N - 1)) * plotW;
+  const yOf = v => PAD.t + (1 - (v - minY) / (maxY - minY)) * plotH;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  const end = Math.min(arr.length - 1, limit);
+  for (let i = 0; i <= end; i++) {{
+    const x = xOf(i), y = yOf(arr[i]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }}
+  ctx.stroke();
+  ctx.restore();
+}}
+
+function draw() {{
+  const dpr = window.devicePixelRatio || 1;
+  const W = stage.clientWidth, H = stage.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (N < 2) return;
+
+  const plotW = W - PAD.l - PAD.r, plotH = H - PAD.t - PAD.b;
+  const xOf = i => PAD.l + (i / Math.max(1, N - 1)) * plotW;
+  const yOf = v => PAD.t + (1 - (v - minY) / (maxY - minY)) * plotH;
+  const lim = Math.max(1, Math.floor((N - 1) * prog));
+
+  // Grid
+  ctx.strokeStyle = '#162238'; ctx.lineWidth = 1; ctx.fillStyle = '#94a3b8'; ctx.font = '10px sans-serif';
+  for (let g = 0; g <= 4; g++) {{
+    const v = minY + (maxY - minY) * (g / 4), y = yOf(v);
+    ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(W - PAD.r, y); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(fmt(v), PAD.l - 6, y);
+  }}
+  const xTicks = Math.min(6, N - 1);
+  for (let t = 0; t <= xTicks; t++) {{
+    const idx = Math.round(((N - 1) * t) / Math.max(1, xTicks)), x = xOf(idx);
+    ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, H - PAD.b); ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillText('T' + idx, x, H - PAD.b + 6);
   }}
 
-  if (MC.original.length) {{
-    series.push({{
-      name: 'Original OOS',
-      type: 'line',
-      data: MC.original,
-      showSymbol: false,
-      z: 10,
-      lineStyle: {{ color: '#38bdf8', width: 2.2 }},
-      itemStyle: {{ color: '#38bdf8' }},
-      animationDuration: 2200
-    }});
+  // Spaghetti fan
+  MC.samples.forEach((p, idx) => drawPath(p, lim, PAL[idx % PAL.length], 1.0, 0.25, null));
+
+  // 5th-95th envelope
+  if (document.getElementById('band').checked) {{
+    drawPath(MC.p95, lim, '#94a3b8', 1.2, 0.6, [4, 4]);
+    drawPath(MC.p05, lim, '#f87171', 1.2, 0.6, [4, 4]);
   }}
 
-  if (MC.median.length) {{
-    series.push({{
-      name: 'Median Path',
-      type: 'line',
-      data: MC.median,
-      showSymbol: false,
-      z: 12,
-      lineStyle: {{ color: '#facc15', width: 3.0, shadowBlur: 10, shadowColor: 'rgba(250,204,21,0.45)' }},
-      itemStyle: {{ color: '#facc15' }},
-      animationDuration: 2400
-    }});
-  }}
+  // Original OOS (cyan) & Median (gold)
+  drawPath(MC.original, lim, '#38bdf8', 2.2, 1.0, null);
+  ctx.save();
+  ctx.shadowColor = 'rgba(250,204,21,0.45)'; ctx.shadowBlur = 8;
+  drawPath(MC.median, lim, '#facc15', 2.8, 1.0, null);
+  ctx.restore();
 
-  chart.clear();
-  chart.setOption({{
-    backgroundColor: 'transparent',
-    animation: true,
-    animationEasing: 'cubicOut',
-    tooltip: {{
-      trigger: 'axis',
-      backgroundColor: 'rgba(15, 23, 42, 0.95)',
-      borderColor: '#334155',
-      textStyle: {{ color: '#f1f5f9', fontSize: 12 }},
-      formatter: function(params) {{
-        const keep = params.filter(p => !p.seriesName.startsWith('Sim '));
-        if (!keep.length) return '';
-        let h = '<div style="font-weight:700;margin-bottom:4px">Trade #' + keep[0].axisValue + '</div>';
-        keep.forEach(p => {{
-          h += '<div>' + p.marker + ' ' + p.seriesName + ': <b>$' + Number(p.value).toLocaleString(undefined, {{minimumFractionDigits:2, maximumFractionDigits:2}}) + '</b></div>';
-        }});
-        return h;
-      }}
-    }},
-    grid: {{ left: 82, right: 24, top: 24, bottom: 56 }},
-    xAxis: {{
-      type: 'category',
-      name: 'Trade Sequence',
-      nameLocation: 'middle',
-      nameGap: 30,
-      nameTextStyle: {{ color: '#94a3b8' }},
-      data: MC.x,
-      axisLine: {{ lineStyle: {{ color: '#334155' }} }},
-      axisLabel: {{ color: '#94a3b8' }},
-      splitLine: {{ show: true, lineStyle: {{ color: '#162033' }} }}
-    }},
-    yAxis: {{
-      type: 'value',
-      scale: true,
-      name: 'Equity',
-      nameTextStyle: {{ color: '#94a3b8' }},
-      axisLabel: {{ color: '#94a3b8', formatter: v => '$' + Number(v).toLocaleString() }},
-      splitLine: {{ lineStyle: {{ color: '#162033' }} }}
-    }},
-    dataZoom: [{{ type: 'inside', start: 0, end: 100 }}],
-    series: series
-  }});
-
-  if (document.getElementById('chk-loop').checked) {{
-    loopTimer = setTimeout(replay, 4200);
+  if (hoverIdx >= 0 && hoverIdx <= lim) {{
+    const hx = xOf(hoverIdx);
+    ctx.strokeStyle = 'rgba(241,245,249,0.35)'; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(hx, PAD.t); ctx.lineTo(hx, H - PAD.b); ctx.stroke();
+    ctx.setLineDash([]);
+    if (MC.median[hoverIdx] !== undefined) {{
+      ctx.beginPath(); ctx.arc(hx, yOf(MC.median[hoverIdx]), 4, 0, Math.PI * 2); ctx.fillStyle = '#facc15'; ctx.fill();
+    }}
+    if (MC.original[hoverIdx] !== undefined) {{
+      ctx.beginPath(); ctx.arc(hx, yOf(MC.original[hoverIdx]), 3.5, 0, Math.PI * 2); ctx.fillStyle = '#38bdf8'; ctx.fill();
+    }}
   }}
 }}
 
-window.addEventListener('resize', () => chart.resize());
+function replay() {{
+  if (animId) cancelAnimationFrame(animId);
+  if (loopId) {{ clearTimeout(loopId); loopId = null; }}
+  const t0 = performance.now(), dur = 1900;
+  function step(now) {{
+    const u = Math.min(1, (now - t0) / dur);
+    prog = 1 - Math.pow(1 - u, 3);
+    draw();
+    if (u < 1) animId = requestAnimationFrame(step);
+    else if (document.getElementById('loop').checked) loopId = setTimeout(replay, 1800);
+  }}
+  animId = requestAnimationFrame(step);
+}}
+
+cv.addEventListener('mousemove', e => {{
+  const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, plotW = r.width - PAD.l - PAD.r;
+  const idx = Math.round(((mx - PAD.l) / plotW) * (N - 1));
+  if (idx >= 0 && idx < N && mx >= PAD.l && mx <= r.width - PAD.r) {{
+    hoverIdx = idx;
+    tip.innerHTML = `<div style="font-weight:700;margin-bottom:2px">Trade #${{idx}}</div>`
+      + `<div><span style="color:#facc15">&#9679;</span> Median: <b>${{fmt(MC.median[idx])}}</b></div>`
+      + `<div><span style="color:#38bdf8">&#9679;</span> Original OOS: <b>${{fmt(MC.original[idx])}}</b></div>`
+      + (MC.p95[idx] !== undefined ? `<div style="color:#94a3b8">95th / 5th: ${{fmt(MC.p95[idx])}} / ${{fmt(MC.p05[idx])}}</div>` : '');
+    tip.style.display = 'block';
+    tip.style.left = Math.min(r.width - 185, Math.max(PAD.l + 8, mx + 12)) + 'px';
+    tip.style.top = '10px';
+    draw();
+  }} else {{
+    hoverIdx = -1; tip.style.display = 'none'; draw();
+  }}
+}});
+cv.addEventListener('mouseleave', () => {{ hoverIdx = -1; tip.style.display = 'none'; draw(); }});
+window.addEventListener('resize', draw);
 replay();
 </script>
 </body>
 </html>"""
 
 
-def save_chart_html(workspace_dir: Path, filename: str, html_content: str) -> Path:
-    charts_dir = workspace_dir / "charts"
-    charts_dir.mkdir(parents=True, exist_ok=True)
-    out = charts_dir / filename
+def save_chart_html(
+    workspace_dir: Path,
+    filename: str,
+    html_content: str,
+    destination_path: Optional[str] = None,
+) -> Path:
+    if destination_path:
+        out = Path(destination_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        charts_dir = workspace_dir / "charts"
+        charts_dir.mkdir(parents=True, exist_ok=True)
+        out = charts_dir / filename
     out.write_text(html_content, encoding="utf-8")
     return out

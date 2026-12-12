@@ -1,4 +1,4 @@
-"""Tests for interactive animated HTML chart generation (ECharts 5 + TradingView Lightweight Charts v4)."""
+"""Tests for zero-CDN CSP-safe animated HTML5 Canvas chart generation."""
 
 from pathlib import Path
 
@@ -31,36 +31,41 @@ def test_generate_all_three_interactive_charts(tmp_path: Path):
     assert len(mc["chart_data"]["sample_paths"]) > 0
     assert len(mc["chart_data"]["median_path"]) == mc["trades_sampled"] + 1
 
-    # 1. Animated Equity vs Buy & Hold (Apache ECharts 5)
-    eq_res = router.dispatch("generate_equity_chart", {"source": "walkforward"})
+    # 1. Animated Equity vs Buy & Hold (Zero-CDN HiDPI Canvas)
+    eq_res = router.dispatch("generate_equity_chart", {"source": "walkforward", "include_html": True})
     assert eq_res["status"] == "success"
-    assert eq_res["library"] == "Apache ECharts 5"
+    assert eq_res["zero_cdn"] is True
+    assert "html" in eq_res
     eq_path = Path(eq_res["path"])
     assert eq_path.exists()
     eq_html = eq_path.read_text(encoding="utf-8")
-    assert "echarts.min.js" in eq_html
-    assert "Buy & Hold" in eq_html
+    assert "cdn.jsdelivr.net" not in eq_html
+    assert "<canvas" in eq_html
+    assert "requestAnimationFrame" in eq_html
     assert "Marked To Market" in eq_html
 
-    # 2. Interactive OHLCV Visual Trades (TradingView Lightweight Charts v4)
-    tr_res = router.dispatch("generate_trades_chart", {"source": "walkforward"})
+    # 2. Interactive OHLCV Visual Trades (Zero-CDN HiDPI Canvas)
+    tr_res = router.dispatch("generate_trades_chart", {"source": "walkforward", "include_html": True})
     assert tr_res["status"] == "success"
-    assert tr_res["library"] == "TradingView Lightweight Charts v4"
+    assert tr_res["zero_cdn"] is True
+    assert "html" in tr_res
     tr_path = Path(tr_res["path"])
     assert tr_path.exists()
     tr_html = tr_path.read_text(encoding="utf-8")
-    assert "lightweight-charts" in tr_html
-    assert "addCandlestickSeries" in tr_html
-    assert "setMarkers" in tr_html
+    assert "cdn.jsdelivr.net" not in tr_html
+    assert "<canvas" in tr_html
+    assert "Trade Ledger" in tr_html
 
-    # 3. Animated Monte Carlo Fan Chart (Apache ECharts 5)
-    mc_res = router.dispatch("generate_monte_carlo_chart", {})
+    # 3. Animated Monte Carlo Fan Chart (Zero-CDN HiDPI Canvas)
+    mc_res = router.dispatch("generate_monte_carlo_chart", {"include_html": True})
     assert mc_res["status"] == "success"
-    assert mc_res["library"] == "Apache ECharts 5"
+    assert mc_res["zero_cdn"] is True
+    assert "html" in mc_res
     mc_path = Path(mc_res["path"])
     assert mc_path.exists()
     mc_html = mc_path.read_text(encoding="utf-8")
-    assert "echarts.min.js" in mc_html
-    assert "Median Path" in mc_html
+    assert "cdn.jsdelivr.net" not in mc_html
+    assert "<canvas" in mc_html
+    assert "requestAnimationFrame" in mc_html
     assert "Original OOS" in mc_html
     assert "Replay" in mc_html
