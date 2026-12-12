@@ -160,11 +160,12 @@ def run_walkforward(
     for w, (is_start, oos_start, oos_end) in enumerate(window_bounds):
         is_warmup_start = max(0, is_start - 60)
         is_slice = wfo_df.iloc[is_warmup_start:oos_start].reset_index(drop=True)
+        is_start_dt = pd.Timestamp(wfo_df["Date"].iloc[is_start])
         warmup_start = max(0, oos_start - 60)
         oos_slice_with_warmup = wfo_df.iloc[warmup_start:oos_end].reset_index(drop=True)
         oos_start_dt = pd.Timestamp(wfo_df["Date"].iloc[oos_start])
 
-        best_score = -1e9
+        best_score = (-1e9, -1e9)
         best_tuple = last_best
 
         for p1 in p1_candidates:
@@ -199,8 +200,20 @@ def run_walkforward(
                             custom_signals=custom_signals,
                             is_oos=False,
                         )
-                        m = res["metrics"]
-                        score = m["ret_dd"] if m["trades_count"] >= 3 else -999.0
+                        is_trades = [
+                            TradeRecord(**t)
+                            for t in res["trades"]
+                            if pd.Timestamp(t["entry_time"]) >= is_start_dt
+                        ]
+                        m = compute_performance_metrics(
+                            trades=is_trades,
+                            principal_account_size=cfg.principal_account_size,
+                            min_ret_dd=min_ret_dd_override if min_ret_dd_override is not None else cfg.min_ret_dd,
+                            max_dd_pct_of_principal=(
+                                max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
+                            ),
+                        )
+                        score = (m["ret_dd"], m["net_profit"]) if m["trades_count"] >= 2 else (-999.0, -1e9)
                         if score > best_score:
                             best_score = score
                             best_tuple = (sl, pt, p1, p2)
