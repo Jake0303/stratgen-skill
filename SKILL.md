@@ -56,21 +56,31 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 1. Ask/check whether the user intends to use **Pillar 5B (6-Month Blind Holdout Shortcut)**:
    - If **Yes**: Lock `reserve_blind_holdout_months = 6` **before** running Pillar 3 so the final 6 months of data are strictly excluded from the Walk-Forward window.
 2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` (supporting calendar-day `start_date`, `is_days`, `oos_days` AND `p1_grid`/`p2_grid` + `sl_dollars_grid`/`pt_dollars_grid`) and evaluate with `evaluate_walkforward_results`.
-3. **Pass Gate:**
+3. **Mandatory WFO OOS Aggregate Reporting (ALWAYS Display):** After **every** Walk-Forward run (`run_walkforward_analysis` or `run_separate_long_short_walkforward`), **always** present the stitched **Out-of-Sample combined aggregate** metrics prominently:
+   - **Combined OOS Net PnL**
+   - **Combined OOS Max Drawdown (`Max DD`)**
+   - **Combined OOS Return-to-Drawdown (`Ret/DD`)**
+   - **Combined OOS Sharpe Ratio (`Sharpe`)**
+   - Along with total OOS trades, Win Rate, Profit Factor, Avg Trade, and per-window OOS dates/parameters/PnL.
+4. **Pass Gate:**
    - OOS `Ret/DD > 2.0` (or user custom goal)
    - OOS `Max DD <= 10%` of principal account size (or user custom goal)
-4. **On Failure — 4-Mode Directional Playbook (StratGenV3 Desktop Parity):**
+5. **On Failure — 4-Mode Directional Playbook (StratGenV3 Desktop Parity):**
    Equity index futures (like `NQ`, `ES`) and commodities behave asymmetrically in bull vs. bear regimes. Always leverage all **4 directional modes**:
    - **Mode 1 (`Long Only`):** Test `long_entry_expression` alone (omit `short_entry_expression`).
    - **Mode 2 (`Short Only`):** Test `short_entry_expression` alone (either mirrored or Short-specific logic/params).
    - **Mode 3 (`Both — Mirrored`):** Pass `auto_mirror_short = true` to run Long + symmetric mirrored Short (`KeltnerUpper` ↔ `KeltnerLower`, `CrossAbove` ↔ `CrossBelow`, `High` ↔ `Low`, `>` ↔ `<`) simultaneously.
    - **Mode 4 (`Separate Long → Separate Short → Combine L+S`):** When `Both` fails or to maximize asymmetric edge, call **`run_separate_long_short_walkforward`** (or run a Long-Only WFO first, find a passing strategy, then run a Short-Only WFO separately and call `combine_portfolio_long_short`). This optimizes Long `[L0..Ln]` and Short `[S0..Sn]` parameters independently per window, stitches the combined `Both (L+S)` OOS ledger, adds Long + Short + Combined `L+S` to the Portfolio, and feeds both independent schedules directly into NinjaTrader 8 `switch (_activeLong)` / `switch (_activeShort)` code export!
 
-### Pillar 4 — Monte Carlo Stress Test (1,000 Simulations, WFO OOS Only)
-1. Run `run_monte_carlo_analysis` with `simulations = 1000` and `oos_only = true` strictly on the **Walk-Forward Out-of-Sample trade ledger** (never in-sample trades).
-2. **Pass Gate:**
+### Pillar 4 — Monte Carlo Stress Test (1,000 Simulations, WFO OOS Only — Mandatory)
+1. **ALWAYS run `run_monte_carlo_analysis(simulations=1000, oos_only=true)`** strictly on the stitched **Walk-Forward Out-of-Sample trade ledger** (never in-sample trades) after every passing Walk-Forward run — including before code export.
+2. **Mandatory Monte Carlo Median Reporting (ALWAYS Display):** Always show the 1,000-simulation OOS Monte Carlo **median values**:
+   - **Median Net Profit (PnL)**
+   - **Median Max Drawdown (`Median Max DD`)**
+   - **Median Return-to-Drawdown (`Median Ret/DD`)**
+   - Plus 95th/99th percentile drawdown and Probability of Ruin.
+3. **Pass Gate:**
    - Median `Ret/DD > 2.0` (and/or user custom goal).
-3. Inspect 95th/99th percentile drawdown and Probability of Ruin before advancing.
 
 ### Pillar 5 — Incubation or Blind 6-Month Holdout → Live Deployment
 Offer the user the two graduation paths:
