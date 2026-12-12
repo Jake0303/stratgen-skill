@@ -8,6 +8,14 @@ I've had my share of successes and failures in algo trading. This skill distills
 
 **StratGen Skill** is a portable, dynamic AI quantitative trading skill and MCP server for **Gemini (Antigravity / Gemini CLI)**, **Claude (Claude Code / Claude Desktop / Claude.ai)**, and **OpenAI (Codex CLI / ChatGPT / Agents SDK)**.
 
+**Sample Prompt**
+`Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strategy on 1440-minute bars:
+
+- Initial search (2019–2020): 1 entry rule and 1 exit rule per side, only comparing High and Open against Keltner Channel Upper (mirrored Short on Low/Open vs Keltner Lower), $3,000–$5,000 SL and PT (step $1,000), no indicator/trail/N-bars/monthly exits, Ret/DD > 2.
+- Walk-forward the top 3 strategies from 2019 through end of data (365 IS days / 365 OOS days, reserve_blind_holdout_months=0).
+- Show the combined OOS aggregate metrics, animated Equity vs Buy & Hold chart, visual OHLCV trades chart, and 1,000-sim OOS Monte Carlo with median values and animated chart.
+- If the walk-forward OOS Ret/DD > 2, export full Walk-Forward NinjaTrader 8 C# code to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\ and stop there.`
+
 Run institutional-grade strategy research with **zero Desktop install**:
 - **5 Chronological Pillars** enforced as strict pass/fail gates (Idea Generation → 1–2 Yr Backtest → 6–8 Yr Walk-Forward → 1,000-Sim OOS Monte Carlo → 6-Month Incubation / Blind 6-Month One-Shot Holdout).
 - **Global Realism Defaults** baked into every run: **2 ticks slippage**, **\$4.00 round-trip commission**, and **exit on bar close** for Profit Target, Stop Loss, Trailing Stop, and signal exits.
