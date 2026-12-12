@@ -455,10 +455,10 @@ def build_ohlcv_trades_html(
   html, body {{
     background: #111318; color: #e5e7eb;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    height: 800px; max-height: 1280px; overflow: hidden;
+    overflow: hidden;
   }}
   .app {{
-    height: 100%; max-height: 1280px; display: flex; flex-direction: column; overflow: hidden;
+    display: flex; flex-direction: column; width: 100%; max-height: 1280px; overflow: hidden;
   }}
   .hdr {{
     flex: 0 0 auto;
@@ -474,23 +474,23 @@ def build_ohlcv_trades_html(
   }}
   .btn.active, .btn:hover {{ background: #2f384a; color: #fff; }}
   .main {{
-    flex: 1 1 0; min-height: 0;
+    height: 680px; max-height: 680px;
     display: grid; grid-template-columns: 1fr 245px; overflow: hidden;
   }}
-  .stage {{ position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; }}
-  canvas {{ display: block; width: 100%; height: 100%; cursor: crosshair; }}
+  .stage {{ position: relative; width: 100%; height: 680px; max-height: 680px; overflow: hidden; }}
+  canvas {{ display: block; width: 100%; height: 680px; cursor: crosshair; }}
   .side {{
-    height: 100%; min-height: 0;
+    height: 680px; max-height: 680px;
     border-left: 1px solid #262c38; background: #161a21;
     display: flex; flex-direction: column; overflow: hidden;
   }}
   .side-h {{
-    flex: 0 0 auto;
-    padding: 7px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
+    flex: 0 0 28px; height: 28px;
+    padding: 6px 10px; font-size: 10px; font-weight: 700; color: #9ca3af;
     text-transform: uppercase; border-bottom: 1px solid #262c38;
   }}
   .list {{
-    flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+    height: 652px; max-height: 652px; overflow-y: auto; overscroll-behavior: contain;
   }}
   .row {{
     padding: 6px 10px; border-bottom: 1px solid #1f2430; cursor: pointer;
