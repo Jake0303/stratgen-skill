@@ -224,6 +224,7 @@ function fmtMoney(v) {{ return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString
 function draw() {{
   const dpr = window.devicePixelRatio || 1;
   const W = stage.clientWidth, H = stage.clientHeight;
+  if (W < 10 || H < 10) return;
   if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -370,6 +371,7 @@ cv.addEventListener('wheel', e => {{
   draw();
 }}, {{ passive: false }});
 window.addEventListener('resize', draw);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(stage);
 startAnim();
 </script>
 </body>
@@ -537,6 +539,7 @@ function jump(ei, xi) {{
 function draw() {{
   const dpr = window.devicePixelRatio || 1;
   const W = stage.clientWidth, H = stage.clientHeight;
+  if (W < 10 || H < 10) return;
   if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -683,6 +686,7 @@ cv.addEventListener('wheel', e => {{
   draw();
 }}, {{ passive: false }});
 window.addEventListener('resize', draw);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(stage);
 renderList(LEDGER);
 draw();
 </script>
@@ -839,6 +843,7 @@ function drawPath(arr, limit, color, width, alpha, dash) {{
 function draw() {{
   const dpr = window.devicePixelRatio || 1;
   const W = stage.clientWidth, H = stage.clientHeight;
+  if (W < 10 || H < 10) return;
   if (cv.width !== W * dpr || cv.height !== H * dpr) {{ cv.width = W * dpr; cv.height = H * dpr; }}
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
@@ -928,6 +933,7 @@ cv.addEventListener('mousemove', e => {{
 }});
 cv.addEventListener('mouseleave', () => {{ hoverIdx = -1; tip.style.display = 'none'; draw(); }});
 window.addEventListener('resize', draw);
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(draw).observe(stage);
 replay();
 </script>
 </body>
