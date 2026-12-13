@@ -1504,8 +1504,10 @@ class StratGenRouter:
             "symbol": symbol,
             "path": str(out_path),
             "inline_preview_hint": (
-                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
-                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+                "Zero-CDN CSP-safe HTML chart ready. Host rules: "
+                "(1) Antigravity only: save HTML to conversation artifact dir with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>. "
+                "(2) Claude Desktop / claude.ai: render returned HTML as an HTML Artifact (do not emit <agent-embed>). "
+                "(3) Terminal CLIs (Claude Code, Codex): pass open_in_browser=true to open in the default browser and share the file path (never emit <agent-embed>)."
             ),
             "metrics_displayed": {
                 "net_profit": metrics.get("net_profit"),
@@ -1540,8 +1542,10 @@ class StratGenRouter:
             "trades_plotted": len(trades),
             "path": str(out_path),
             "inline_preview_hint": (
-                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
-                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+                "Zero-CDN CSP-safe HTML chart ready. Host rules: "
+                "(1) Antigravity only: save HTML to conversation artifact dir with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>. "
+                "(2) Claude Desktop / claude.ai: render returned HTML as an HTML Artifact (do not emit <agent-embed>). "
+                "(3) Terminal CLIs (Claude Code, Codex): pass open_in_browser=true to open in the default browser and share the file path (never emit <agent-embed>)."
             ),
         }
         if args.get("include_html", False):
@@ -1568,8 +1572,10 @@ class StratGenRouter:
             "median_ret_dd": self.last_monte_carlo.get("median_ret_dd"),
             "path": str(out_path),
             "inline_preview_hint": (
-                "Zero-CDN CSP-safe HTML ready for inline chat preview: copy into the conversation artifact "
-                "directory with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>."
+                "Zero-CDN CSP-safe HTML chart ready. Host rules: "
+                "(1) Antigravity only: save HTML to conversation artifact dir with UserFacing=true and embed via <agent-embed src=\"file:///...\"></agent-embed>. "
+                "(2) Claude Desktop / claude.ai: render returned HTML as an HTML Artifact (do not emit <agent-embed>). "
+                "(3) Terminal CLIs (Claude Code, Codex): pass open_in_browser=true to open in the default browser and share the file path (never emit <agent-embed>)."
             ),
         }
         if args.get("include_html", False):
