@@ -8,16 +8,6 @@ I've had my share of successes and failures in algo trading. This skill distills
 
 **StratGen Skill** is a portable, dynamic AI quantitative trading skill and MCP server for **Gemini (Antigravity / Gemini CLI)**, **Claude (Claude Code / Claude Desktop / Claude.ai)**, and **OpenAI (Codex CLI / ChatGPT / Agents SDK)**.
 
-**Sample Prompt**
-```
-Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strategy on 1440-minute bars:
-
-- Initial search (2019–2020): 1 entry rule and 1 exit rule per side, only comparing High and Open against Keltner Channel Upper (mirrored Short on Low/Open vs Keltner Lower), $3,000–$5,000 SL and PT (step $1,000), no indicator/trail/N-bars/monthly exits, Ret/DD > 2.
-- Walk-forward the top 3 strategies from 2019 through end of data (365 IS days / 365 OOS days, reserve_blind_holdout_months=0).
-- Show the combined OOS aggregate metrics, animated Equity vs Buy & Hold chart, visual OHLCV trades chart, and 1,000-sim OOS Monte Carlo with median values and animated chart.
-- If the walk-forward OOS Ret/DD > 2, export full Walk-Forward NinjaTrader 8 C# code to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\ and stop there.
-```
-
 Run institutional-grade strategy research with **zero Desktop install**:
 - **5 Chronological Pillars** enforced as strict pass/fail gates (Idea Generation → 1–2 Yr Backtest → 6–8 Yr Walk-Forward → 1,000-Sim OOS Monte Carlo → 6-Month Incubation / Blind 6-Month One-Shot Holdout).
 - **Global Realism Defaults** baked into every run: **2 ticks slippage**, **\$4.00 round-trip commission**, and **exit on bar close** for Profit Target, Stop Loss, Trailing Stop, and signal exits.
@@ -60,6 +50,33 @@ codex mcp add stratgen -- uvx stratgen-skill
 For ChatGPT Actions / Custom GPTs, import [`openai/openapi.yaml`](openai/openapi.yaml) pointing to `https://mcp.stratgen.ai`.
 
 ---
+
+**Sample Prompts**
+```
+Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strategy on 1440-minute bars:
+
+- Initial search (2019–2020): 1 entry rule and 1 exit rule per side, only comparing High and Open against Keltner Channel Upper (mirrored Short on Low/Open vs Keltner Lower), $3,000–$5,000 SL and PT (step $1,000), no indicator/trail/N-bars/monthly exits, Ret/DD > 2.
+- Walk-forward the top 3 strategies from 2019 through end of data (365 IS days / 365 OOS days, reserve_blind_holdout_months=0).
+- Show the combined OOS aggregate metrics, animated Equity vs Buy & Hold chart, visual OHLCV trades chart, and 1,000-sim OOS Monte Carlo with median values and animated chart.
+- If the walk-forward OOS Ret/DD > 2, export full Walk-Forward NinjaTrader 8 C# code to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\ and stop there.
+```
+```
+Using stratgen, use my imported ES 1m dataset C:\Users\Jacob\AppData\Local\StratGen\Data\Server\ES1.csv
+
+Find me a long/short intraday ES strategy on 1 minute bars using only ChoppinessIndex, VWAP, RSI, and VROC entry signals with Low prices and no indicator exits, a return to drawdown greater than 2, and max drawdown less than $25,000.
+
+Test a $500 to $2,000 stop loss step $500 and a $500 to $3,000 profit target step $500, no trail stop, no n bars exit, no n bars profit exit, and no monthly pt or monthly sl. Set 2 entry rules, no indicator exits, exit on session close at 15:30, from 2013-01-01 through 2015-12-31 using discover_strategies (top 10).
+
+Once complete, run continuous walk-forward via run_top_n_walkforward from 2013-01-01 to today with 1095d IS / 365d OOS (reserve_blind_holdout_months=0) for the top 10 strategies with auto_retry_separate_long_short=true and auto_generate_ninjatrader_code=true.
+
+After walk-forward completes:
+1. Run 1,000-simulation OOS Monte Carlo (run_monte_carlo_analysis with simulations=1000, oos_only=true) and report the Long Only / Short Only / Combined OOS summary plus Monte Carlo Median Net Profit, Median Max DD, and Median Ret/DD.
+2. Generate and embed ALL THREE interactive charts inline in chat:
+   - Walk-Forward Equity vs Buy & Hold (generate_equity_chart with source="walkforward", include_html=true)
+   - Monte Carlo Fan Chart (generate_monte_carlo_chart with include_html=true)
+   - OHLCV Trades Chart (generate_trades_chart with source="walkforward", include_html=true)
+3. If the walk-forward (or separate Long + Short fallback) passed with OOS Ret/DD > 2 and Max DD < $25,000, save the verbatim NinjaTrader 8 C# strategy file directly to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\<canonical_filename>.cs and report the saved file path, then stop there.
+```
 
 ## The 5 Chronological Pillars
 
