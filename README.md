@@ -8,8 +8,6 @@ I've had my share of successes and failures in algo trading. This skill distills
 
 **StratGen** is a no-code skill focuses on build robust trading systems by avoiding overfitting with it's 5 pillars.
 
-![StratGen Skill](https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExNGg2YWVuZDZ6a3U5a3ZmZTdxZTRxM2pjemtuNjM4OTRwZTY2bWt4MyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/vv7oATqD0GMA1kWM2B/giphy.gif)
-
 Works with ChatGPT, Codex, Claude, Gemini, Antigravity + any of your other favorite LLMs.
 
 Run institutional-grade strategy research with **zero Desktop install**:
@@ -18,7 +16,8 @@ Run institutional-grade strategy research with **zero Desktop install**:
 - **Global Realism Defaults** baked into every run: **2 ticks slippage**, **\$4.00 round-trip commission**, and **exit on bar close** for Profit Target, Stop Loss, Trailing Stop, and signal exits.
 - **Full Portfolio Lab** parity: Multi-strategy portfolios, Incubation PnL check, Portfolio Monte Carlo, Combined Equity Curves, Correlation Matrix, Parameter Heatmaps, Combine Long+Short, and zero-placeholder live-ready code export for **NinjaTrader 8 C#**, **QuantConnect Python**, **TradeStation EasyLanguage**, and **MultiCharts PowerLanguage**.
 - **Fast Free Python Engine + Optional Pro Cloud (Tensor v2):** Run locally for free in vectorized Python/NumPy, or connect to **StratGen Cloud Pro** for the ultra-fast C# SIMD **Tensor v2 engine** and persistent cloud storage for multiple portfolios, backtests, walk-forwards, Monte Carlos, and correlations.
-
+  
+![StratGen Skill](https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExNGg2YWVuZDZ6a3U5a3ZmZTdxZTRxM2pjemtuNjM4OTRwZTY2bWt4MyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/vv7oATqD0GMA1kWM2B/giphy.gif)
 ---
 
 ## Quick Start (Zero Desktop Install)
