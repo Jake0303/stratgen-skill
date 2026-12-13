@@ -86,13 +86,17 @@ def _compute_mtm_and_buyhold(
         closed_eq[i] = starting_equity + realized
         mtm_eq[i] = closed_eq[i]
 
+    target_sym = symbol.strip().upper()
     for e_idx, x_idx, t in parsed_trades:
+        t_sym = str(t.get("symbol") or "").strip().upper()
+        if t_sym and t_sym != target_sym:
+            continue
         ep = float(t["entry_price"])
         qty = int(t.get("qty", contracts))
         side_mult = 1.0 if str(t.get("side", "Long")).lower().startswith("l") else -1.0
         for i in range(e_idx, x_idx):
             unreal = (closes[i] - ep) * side_mult * spec.point_value * qty
-            mtm_eq[i] = closed_eq[i] + unreal
+            mtm_eq[i] += unreal
 
     if n > 2:
         x_norm = np.linspace(0.0, 1.0, n)

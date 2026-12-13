@@ -69,3 +69,62 @@ def test_generate_all_three_interactive_charts(tmp_path: Path):
     assert "requestAnimationFrame" in mc_html
     assert "Original OOS" in mc_html
     assert "Replay" in mc_html
+
+
+def test_mtm_accumulates_overlapping_trades_and_skips_mismatched_symbols():
+    import pandas as pd
+    from stratgen_skill.engine.charts import _compute_mtm_and_buyhold
+
+    dates = pd.date_range("2024-01-02", periods=6, freq="B")
+    # RB prices around $2.00/gal (point_value = $42,000)
+    closes = [2.00, 2.05, 2.10, 2.15, 2.10, 2.05]
+    df = pd.DataFrame({
+        "Date": dates,
+        "Open": closes,
+        "High": closes,
+        "Low": closes,
+        "Close": closes,
+        "Volume": [1000.0] * 6,
+    })
+
+    # Two overlapping RB Long trades + one mismatched CL Short trade (entry $70.00)
+    trades = [
+        {
+            "symbol": "RB",
+            "side": "Long",
+            "entry_time": "2024-01-02",
+            "exit_time": "2024-01-08",
+            "entry_price": 2.00,
+            "exit_price": 2.10,
+            "qty": 1,
+            "net_pnl": 4200.0,
+        },
+        {
+            "symbol": "RB",
+            "side": "Long",
+            "entry_time": "2024-01-03",
+            "exit_time": "2024-01-08",
+            "entry_price": 2.05,
+            "exit_price": 2.10,
+            "qty": 1,
+            "net_pnl": 2100.0,
+        },
+        {
+            "symbol": "CL",
+            "side": "Short",
+            "entry_time": "2024-01-02",
+            "exit_time": "2024-01-08",
+            "entry_price": 70.00,
+            "exit_price": 69.00,
+            "qty": 1,
+            "net_pnl": 1000.0,
+        },
+    ]
+
+    series = _compute_mtm_and_buyhold(df, trades, symbol="RB", starting_equity=100_000.0, contracts=1)
+    # On bar 2 (2024-01-04, close=2.10):
+    # Trade 1 unreal = (2.10 - 2.00) * 42000 = +4200
+    # Trade 2 unreal = (2.10 - 2.05) * 42000 = +2100
+    # CL trade MUST NOT be marked against RB close (which would add (70 - 2.10) * 42000 = +2.85M)
+    assert series["mtm"][2] == 106_300.0
+    assert max(series["mtm"]) < 120_000.0

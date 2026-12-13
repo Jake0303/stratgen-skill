@@ -221,3 +221,68 @@ def test_energy_swing_prompt_end_to_end_discovery_wfo_and_nt8_codegen():
             timeframe="1440",
         )
         assert "private const bool sharePeriodicRiskAcrossSides = false;" in nt_sep["code"]
+
+
+def test_separate_long_short_fallback_never_mixes_symbols():
+    """Regression test: multi-symbol WFO separate L+S fallback must never stitch RB longs with CL/BZ shorts."""
+    from stratgen_skill.engine.data import generate_synthetic_ohlcv
+    from stratgen_skill.engine.discovery import run_top_n_walkforward
+
+    df_rb = generate_synthetic_ohlcv("RB", years=8, seed=101, timeframe="Daily")
+    df_cl = generate_synthetic_ohlcv("CL", years=8, seed=202, timeframe="Daily")
+
+    # Force a scenario where long_candidates only has RB and short_candidates only has CL
+    long_cands = [
+        {
+            "symbol": "RB",
+            "candidate_id": "RB_LongOnly",
+            "rules": {
+                "long_entry": "Close > LinearRegression(20)",
+                "short_entry": "Close < LinearRegression(20)",
+                "long_exit": None,
+                "short_exit": None,
+            },
+        }
+    ]
+    short_cands = [
+        {
+            "symbol": "CL",
+            "candidate_id": "CL_ShortOnly",
+            "rules": {
+                "long_entry": "Close > LinearRegression(20)",
+                "short_entry": "Close < LinearRegression(20)",
+                "long_exit": None,
+                "short_exit": None,
+            },
+        }
+    ]
+    res = run_top_n_walkforward(
+        df=df_rb,
+        symbol="ENERGY",
+        candidates=long_cands,
+        settings=StratGenSettings(
+            stop_loss_pct=None,
+            profit_target_pct=None,
+            monthly_profit_target_dollars=4000.0,
+            monthly_stop_loss_dollars=4000.0,
+            exit_on_session_close=False,
+        ),
+        top_n=1,
+        windows=3,
+        reserve_blind_holdout_months=0,
+        monthly_sl_dollars_grid=[4000.0],
+        monthly_pt_dollars_grid=[4000.0],
+        disable_regular_sl=True,
+        disable_regular_pt=True,
+        min_ret_dd=99.0,  # force 0 passing Both-side so fallback triggers
+        auto_retry_separate_long_short=True,
+        long_candidates=long_cands,
+        short_candidates=short_cands,
+        dfs_by_symbol={"RB": df_rb, "CL": df_cl},
+    )
+    fb = res.get("separate_long_short_fallback")
+    assert fb is not None and fb["triggered"] is True
+    combined_wfo = fb["_combined_wfo"]
+    sym = combined_wfo["symbol"]
+    assert sym == "RB"
+    assert all(t["symbol"] == sym for t in combined_wfo["oos_trades"])

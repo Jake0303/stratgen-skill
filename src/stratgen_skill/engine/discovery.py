@@ -17,7 +17,7 @@ from stratgen_skill.engine.backtester import (
     prepare_backtest_context,
     run_bar_close_backtest,
 )
-from stratgen_skill.engine.indicators import evaluate_rule
+from stratgen_skill.engine.indicators import evaluate_rule, mirror_rule_to_short
 from stratgen_skill.engine.walkforward import run_walkforward
 
 
@@ -993,100 +993,161 @@ def run_top_n_walkforward(
                 ),
                 reverse=True,
             )
-            # Prefer best same-symbol Long+Short pair when multi-symbol candidates are evaluated
-            chosen_l = long_runs[0]
-            same_sym_shorts = [sr for sr in short_runs if sr["symbol"] == chosen_l["symbol"]]
-            chosen_s = same_sym_shorts[0] if same_sym_shorts else short_runs[0]
-            best_sym = chosen_l["symbol"]
-            best_l = chosen_l["wfo"]
-            best_s = chosen_s["wfo"]
+            # If the top Long symbol has no Short run yet (common in multi-symbol sector scans),
+            # run a same-symbol mirrored Short WFO so we never mix trades from different symbols.
+            top_l_sym = long_runs[0]["symbol"]
+            if not any(sr["symbol"] == top_l_sym for sr in short_runs):
+                top_l_rules = long_runs[0]["wfo"].get("rules") or {}
+                mirrored_se = mirror_rule_to_short(top_l_rules.get("long_entry") or "")
+                mirrored_sx = mirror_rule_to_short(top_l_rules.get("long_exit") or "") if top_l_rules.get("long_exit") else None
+                if mirrored_se:
+                    _, sym_df = _df_for({"symbol": top_l_sym})
+                    wf_s_mirror = run_walkforward(
+                        df=sym_df,
+                        symbol=top_l_sym,
+                        long_entry_expr=None,
+                        short_entry_expr=mirrored_se,
+                        long_exit_expr=None,
+                        short_exit_expr=mirrored_sx,
+                        settings=cfg,
+                        custom_signals=custom_signals,
+                        windows=windows,
+                        in_sample_ratio=in_sample_ratio,
+                        is_days=is_days,
+                        oos_days=oos_days,
+                        start_date=start_date,
+                        reserve_blind_holdout_months=reserve_blind_holdout_months,
+                        sl_grid=sl_grid,
+                        pt_grid=pt_grid,
+                        sl_dollars_grid=sl_dollars_grid,
+                        pt_dollars_grid=pt_dollars_grid,
+                        monthly_sl_dollars_grid=monthly_sl_dollars_grid,
+                        monthly_pt_dollars_grid=monthly_pt_dollars_grid,
+                        disable_regular_sl=disable_regular_sl,
+                        disable_regular_pt=disable_regular_pt,
+                        min_ret_dd_override=eff_min_ret_dd,
+                        max_dd_pct_override=eff_max_dd_pct,
+                        max_dd_dollars_override=eff_max_dd_dollars,
+                    )
+                    short_runs.append({
+                        "symbol": top_l_sym,
+                        "candidate_id": f"{long_runs[0]['candidate_id']}_MirrorShort",
+                        "wfo": wf_s_mirror,
+                    })
 
-            combined_trades = sorted(
-                list(best_l["oos_trades"]) + list(best_s["oos_trades"]),
-                key=lambda t: t["exit_time"],
-            )
-            combined_metrics = compute_performance_metrics(
-                trades=[TradeRecord(**t) for t in combined_trades],
-                principal_account_size=cfg.principal_account_size,
-                min_ret_dd=eff_min_ret_dd,
-                max_dd_pct_of_principal=eff_max_dd_pct,
-                max_dd_dollars=eff_max_dd_dollars,
-            )
+            # Strictly pair Long + Short runs on the SAME symbol only (never stitch cross-symbol trades).
+            best_by_sym_l: Dict[str, Dict[str, Any]] = {}
+            for lr in long_runs:
+                best_by_sym_l.setdefault(lr["symbol"], lr)
+            best_by_sym_s: Dict[str, Dict[str, Any]] = {}
+            for sr in short_runs:
+                best_by_sym_s.setdefault(sr["symbol"], sr)
 
-            combined_rules = {
-                "long_entry": best_l["rules"]["long_entry"],
-                "short_entry": best_s["rules"]["short_entry"],
-                "long_exit": best_l["rules"]["long_exit"],
-                "short_exit": best_s["rules"]["short_exit"],
-            }
-            combined_wfo = {
-                "symbol": best_sym,
-                "pillar": 3,
-                "mode": "separate_long_short_combined",
-                "wfo_start_date": best_l["wfo_start_date"],
-                "wfo_end_date": best_l["wfo_end_date"],
-                "windows_completed": max(best_l["windows_completed"], best_s["windows_completed"]),
-                "risk_mode": best_l["risk_mode"],
-                "blind_holdout": best_l["blind_holdout"],
-                "locked_final_params": {
-                    "long": best_l["locked_final_params"],
-                    "short": best_s["locked_final_params"],
-                },
-                "global_rules_applied": best_l["global_rules_applied"],
-                "rules": combined_rules,
-                "oos_metrics": combined_metrics,
-                "windows": best_l["windows"],
-                "long_windows": best_l["windows"],
-                "short_windows": best_s["windows"],
-                "oos_trades": combined_trades,
-            }
+            same_sym_pairs: List[Tuple[Tuple[int, float, float], Dict[str, Any], Dict[str, Any], List[Dict[str, Any]], Dict[str, Any]]] = []
+            for sym_key in best_by_sym_l:
+                if sym_key not in best_by_sym_s:
+                    continue
+                lr = best_by_sym_l[sym_key]
+                sr = best_by_sym_s[sym_key]
+                c_trades = sorted(
+                    list(lr["wfo"]["oos_trades"]) + list(sr["wfo"]["oos_trades"]),
+                    key=lambda t: t["exit_time"],
+                )
+                c_metrics = compute_performance_metrics(
+                    trades=[TradeRecord(**t) for t in c_trades],
+                    principal_account_size=cfg.principal_account_size,
+                    min_ret_dd=eff_min_ret_dd,
+                    max_dd_pct_of_principal=eff_max_dd_pct,
+                    max_dd_dollars=eff_max_dd_dollars,
+                )
+                score = (
+                    1 if c_metrics["passed_gate"] else 0,
+                    float(c_metrics["ret_dd"]),
+                    float(c_metrics["net_profit"]),
+                )
+                same_sym_pairs.append((score, lr, sr, c_trades, c_metrics))
 
-            fallback_info = {
-                "triggered": True,
-                "reason": "Initial Both-side walk-forward returned 0 passing strategies; automatically retried Long and Short separately.",
-                "symbol": best_sym,
-                "long_candidate_id": chosen_l["candidate_id"],
-                "short_candidate_id": chosen_s["candidate_id"],
-                "long_only": {
-                    "windows": best_l["windows_completed"],
-                    "oos_trades": best_l["oos_metrics"]["trades_count"],
-                    "oos_net_profit": best_l["oos_metrics"]["net_profit"],
-                    "oos_max_dd": best_l["oos_metrics"]["max_drawdown"],
-                    "oos_ret_dd": best_l["oos_metrics"]["ret_dd"],
-                },
-                "short_only": {
-                    "windows": best_s["windows_completed"],
-                    "oos_trades": best_s["oos_metrics"]["trades_count"],
-                    "oos_net_profit": best_s["oos_metrics"]["net_profit"],
-                    "oos_max_dd": best_s["oos_metrics"]["max_drawdown"],
-                    "oos_ret_dd": best_s["oos_metrics"]["ret_dd"],
-                },
-                "combined": {
-                    "oos_trades": combined_metrics["trades_count"],
-                    "oos_net_profit": combined_metrics["net_profit"],
-                    "oos_max_dd": combined_metrics["max_drawdown"],
-                    "oos_ret_dd": combined_metrics["ret_dd"],
-                    "passed_wfo_gate": bool(combined_metrics["passed_gate"]),
-                },
-                "_long_wfo": best_l,
-                "_short_wfo": best_s,
-                "_combined_wfo": combined_wfo,
-            }
+            if same_sym_pairs:
+                same_sym_pairs.sort(key=lambda item: item[0], reverse=True)
+                _, chosen_l, chosen_s, combined_trades, combined_metrics = same_sym_pairs[0]
+                best_sym = chosen_l["symbol"]
+                best_l = chosen_l["wfo"]
+                best_s = chosen_s["wfo"]
 
-            if combined_metrics["passed_gate"] or combined_metrics["ret_dd"] > float(best_entry["oos_metrics"]["ret_dd"]):
-                best_entry = {
-                    "discovery_rank": 0,
-                    "symbol": best_sym,
-                    "candidate_id": f"SeparateLS__{chosen_l['candidate_id']}__{chosen_s['candidate_id']}",
-                    "mode": "separate_long_short_combined",
-                    "rules": combined_rules,
-                    "passed_wfo_gate": bool(combined_metrics["passed_gate"]),
-                    "windows_completed": combined_wfo["windows_completed"],
-                    "oos_metrics": {k: v for k, v in combined_metrics.items() if k not in ("equity_curve", "daily_pnl")},
-                    "_full_wfo": combined_wfo,
+                combined_rules = {
+                    "long_entry": best_l["rules"]["long_entry"],
+                    "short_entry": best_s["rules"]["short_entry"],
+                    "long_exit": best_l["rules"]["long_exit"],
+                    "short_exit": best_s["rules"]["short_exit"],
                 }
-                if combined_metrics["passed_gate"]:
-                    passing = [best_entry]
+                combined_wfo = {
+                    "symbol": best_sym,
+                    "pillar": 3,
+                    "mode": "separate_long_short_combined",
+                    "wfo_start_date": best_l["wfo_start_date"],
+                    "wfo_end_date": best_l["wfo_end_date"],
+                    "windows_completed": max(best_l["windows_completed"], best_s["windows_completed"]),
+                    "risk_mode": best_l["risk_mode"],
+                    "blind_holdout": best_l["blind_holdout"],
+                    "locked_final_params": {
+                        "long": best_l["locked_final_params"],
+                        "short": best_s["locked_final_params"],
+                    },
+                    "global_rules_applied": best_l["global_rules_applied"],
+                    "rules": combined_rules,
+                    "oos_metrics": combined_metrics,
+                    "windows": best_l["windows"],
+                    "long_windows": best_l["windows"],
+                    "short_windows": best_s["windows"],
+                    "oos_trades": combined_trades,
+                }
+
+                fallback_info = {
+                    "triggered": True,
+                    "reason": "Initial Both-side walk-forward returned 0 passing strategies; automatically retried Long and Short separately.",
+                    "symbol": best_sym,
+                    "long_candidate_id": chosen_l["candidate_id"],
+                    "short_candidate_id": chosen_s["candidate_id"],
+                    "long_only": {
+                        "windows": best_l["windows_completed"],
+                        "oos_trades": best_l["oos_metrics"]["trades_count"],
+                        "oos_net_profit": best_l["oos_metrics"]["net_profit"],
+                        "oos_max_dd": best_l["oos_metrics"]["max_drawdown"],
+                        "oos_ret_dd": best_l["oos_metrics"]["ret_dd"],
+                    },
+                    "short_only": {
+                        "windows": best_s["windows_completed"],
+                        "oos_trades": best_s["oos_metrics"]["trades_count"],
+                        "oos_net_profit": best_s["oos_metrics"]["net_profit"],
+                        "oos_max_dd": best_s["oos_metrics"]["max_drawdown"],
+                        "oos_ret_dd": best_s["oos_metrics"]["ret_dd"],
+                    },
+                    "combined": {
+                        "oos_trades": combined_metrics["trades_count"],
+                        "oos_net_profit": combined_metrics["net_profit"],
+                        "oos_max_dd": combined_metrics["max_drawdown"],
+                        "oos_ret_dd": combined_metrics["ret_dd"],
+                        "passed_wfo_gate": bool(combined_metrics["passed_gate"]),
+                    },
+                    "_long_wfo": best_l,
+                    "_short_wfo": best_s,
+                    "_combined_wfo": combined_wfo,
+                }
+
+                if combined_metrics["passed_gate"] or combined_metrics["ret_dd"] > float(best_entry["oos_metrics"]["ret_dd"]):
+                    best_entry = {
+                        "discovery_rank": 0,
+                        "symbol": best_sym,
+                        "candidate_id": f"SeparateLS__{chosen_l['candidate_id']}__{chosen_s['candidate_id']}",
+                        "mode": "separate_long_short_combined",
+                        "rules": combined_rules,
+                        "passed_wfo_gate": bool(combined_metrics["passed_gate"]),
+                        "windows_completed": combined_wfo["windows_completed"],
+                        "oos_metrics": {k: v for k, v in combined_metrics.items() if k not in ("equity_curve", "daily_pnl")},
+                        "_full_wfo": combined_wfo,
+                    }
+                    if combined_metrics["passed_gate"]:
+                        passing = [best_entry]
 
     return {
         "symbol": symbol.upper(),
