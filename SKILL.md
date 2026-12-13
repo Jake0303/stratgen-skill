@@ -33,7 +33,7 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 ### Pillar 1 — Idea Generation
 1. Inspect available datasets (`get_imported_data_symbols`) and native indicator families (`get_available_signals`).
    - If the user wants real historical market data without providing a CSV, pull free public bars on demand using:
-     - `fetch_yahoo_data` (Daily/1h futures proxies `NQ=F`, `ES=F`, `CL=F`, `GC=F`, equities/ETFs `SPY`, `QQQ`, crypto `BTC-USD`)
+     - `fetch_yahoo_data` (Daily/1h futures proxies `NQ=F`, `ES=F`, `CL=F`, `NG=F`, `BZ=F`, `HO=F`, `RB=F`, `GC=F`, equities/ETFs `SPY`, `QQQ`, crypto `BTC-USD`). When the user requests a **sector** (e.g., `Energy` → `CL`, `NG`, `BZ`, `HO`, `RB`; `Metals` → `GC`, `SI`; `Indices` → `ES`, `NQ`, `YM`, `RTY`), fetch daily bars for each symbol in the sector before discovery.
      - `fetch_stooq_data` (multi-decade Daily US equities/indices `spy.us`, `^spx`, `^ndx`)
      - `fetch_binance_crypto_data` (1m–Daily spot crypto `BTCUSDT`, `ETHUSDT`, `SOLUSDT`)
      - `fetch_alpaca_data` (free BYO Alpaca paper key via `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` → **1-minute Nasdaq & NYSE stocks back to 2016**)
@@ -44,18 +44,20 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 3. Activate signals (`set_active_signals`) or write/validate rule expressions (`compile_strategy_rules`, `register_custom_signal`).
 4. **Gate:** Clean rule compilation and sufficient historical bar coverage (at least 6.5–8.5 years if targeting Pillar 3 + Pillar 5B).
 
-### Pillar 2 — Initial Backtest (Short Window: 1–2 Years)
-1. Run a fast initial feasibility backtest on a small data window (**1–2 years**) using `run_backtest` with Global Defaults enforced.
-2. Evaluate via `evaluate_backtest_results`.
-3. **Pass Gate:**
+### Pillar 2 — Initial Backtest / Multi-Rule Strategy Discovery (Short Window: 1–3 Years)
+1. **Single Strategy:** Run a fast initial feasibility backtest on a small data window (**1–2 years**) using `run_backtest` with Global Defaults enforced.
+2. **StratGenV3 Desktop AI Copilot Multi-Rule Discovery:** When the user asks to *find* a strategy across specific entry signals (e.g., `ChoppinessIndex`, `VWAP`, `RSI`, `VROC`, `LinearRegression`, `TimeSeriesForecast`), a single symbol or **sector** (`symbol="Energy"` or `symbols=["CL","NG","BZ","HO","RB"]`), a specific price source (`Low`, `Close`, `Open`, `High`, `Typical`), `entry_rule_count` (e.g., 1 or 2 entry rules, no indicator exits), `$` regular SL/PT sweep grids (`sl_dollars_min`/`max`/`step`, `pt_dollars_min`/`max`/`step`) **OR** `$` Monthly SL/PT sweep grids (`monthly_sl_dollars_min`/`max`/`step`, `monthly_pt_dollars_min`/`max`/`step` with `disable_regular_sl=true`, `disable_regular_pt=true`), intraday vs. swing (`exit_on_session_close=true`/`false`, `session_close_time="15:30"`), and explicit exit toggles (no trail stop, no N-bars exit, no N-bars profit exit), call **`discover_strategies`** to sweep and rank the **Top-N** candidates.
+3. Evaluate via `evaluate_backtest_results`.
+4. **Pass Gate:**
    - `Ret/DD > 2.0` (or user custom goal)
-   - `Max DD <= 10%` of principal account size (or user custom goal)
-4. **On Failure:** Refine signals (`retry_strategy_with_learned_signals`) or return to Pillar 1. Do **not** advance to Pillar 3.
+   - `Max DD <= 10%` of principal account size OR `Max DD < max_dd_dollars` (e.g., `$25,000` when user specifies a dollar cap; if the user specifies **only** a `Ret/DD` goal with no Max DD cap on high-notional futures/monthly stops, pass `max_dd_pct=100.0` so `passed_gate` enforces their requested `Ret/DD` threshold)
+5. **On Failure:** Refine signals or return to Pillar 1. Do **not** advance to Pillar 3.
 
-### Pillar 3 — Walk-Forward Analysis (6–8 Years)
+### Pillar 3 — Walk-Forward Analysis (6–8+ Years)
 1. Ask/check whether the user intends to use **Pillar 5B (6-Month Blind Holdout Shortcut)**:
    - If **Yes**: Lock `reserve_blind_holdout_months = 6` **before** running Pillar 3 so the final 6 months of data are strictly excluded from the Walk-Forward window.
-2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` (supporting calendar-day `start_date`, `is_days`, `oos_days` AND `p1_grid`/`p2_grid` + `sl_dollars_grid`/`pt_dollars_grid`) and evaluate with `evaluate_walkforward_results`.
+   - If the user explicitly requests a continuous Walk-Forward from `start_date` to today (e.g., `2013-01-01` to today, `1095d IS / 365d OOS`) for the **Top-N** discovered strategies, call **`run_top_n_walkforward`** with `reserve_blind_holdout_months = 0` and `auto_retry_separate_long_short = true` (which automatically falls back to independent Long-Only + Short-Only WFO → Combined L+S audit + Portfolio add if `Both` returns 0 passing strategies, and optionally exports dual-schedule NinjaTrader 8 code via `auto_generate_ninjatrader_code = true`).
+2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` (or `run_top_n_walkforward`) supporting calendar-day `start_date`, `is_days`, `oos_days`, `p1_grid`/`p2_grid`, `sl_dollars_grid`/`pt_dollars_grid`, `monthly_sl_dollars_grid`/`monthly_pt_dollars_grid` (or `monthly_sl_dollars_min`/`max`/`step`, `monthly_pt_dollars_min`/`max`/`step` with `disable_regular_sl`/`disable_regular_pt`), `exit_on_session_close`, and `max_dd_dollars`, and evaluate with `evaluate_walkforward_results`.
 3. **Mandatory WFO OOS Aggregate Reporting (ALWAYS Display):** After **every** Walk-Forward run (`run_walkforward_analysis` or `run_separate_long_short_walkforward`), **always** present the stitched **Out-of-Sample combined aggregate** metrics prominently:
    - **Combined OOS Net PnL**
    - **Combined OOS Max Drawdown (`Max DD`)**
@@ -84,7 +86,7 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 
 > **Mandatory Interactive Visual Charts (Zero-CDN, Live Inline Preview in Antigravity):**
 > All 3 chart tools generate **100% zero-CDN, CSP-safe HiDPI HTML5 Canvas** files that work both offline in any browser and **directly inline inside Antigravity chat** via `<agent-embed>`.
-> 1. **Animated Equity vs Buy & Hold (`generate_equity_chart`):** After every Walk-Forward (and whenever presenting a backtest), **always** call `generate_equity_chart(source="walkforward", include_html=true)` to generate the animated Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold chart.
+> 1. **Animated Equity vs Buy & Hold (`generate_equity_chart`):** After **every** Walk-Forward (`run_walkforward_analysis`, `run_separate_long_short_walkforward`, or `run_top_n_walkforward`) and whenever presenting a backtest — **even if the user says "generate code and stop there"** — **always** call `generate_equity_chart(source="walkforward", include_html=true)` to generate and inline-embed the animated Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold chart.
 > 2. **Animated Monte Carlo Fan Chart (`generate_monte_carlo_chart`):** Whenever running Monte Carlo (mandatory after WFO or when requested), **always** call `generate_monte_carlo_chart(include_html=true)` to generate the animated Monte Carlo fan chart (Gold Median + Cyan Original OOS + Replay/Loop controls + Median KPI cards).
 > 3. **Visual Trades on OHLCV Candlesticks (`generate_trades_chart`):** Whenever the user asks to inspect trades visually on price bars (for any backtest or walk-forward), call `generate_trades_chart(include_html=true)` to generate the interactive OHLCV candlestick chart with Long/Short markers and clickable Trade Ledger zoom sidebar.
 > 4. **Automatic Inline Preview in Antigravity (and Generative UI hosts):** Do **NOT** merely output a plain file link when running in Antigravity! Write each generated zero-CDN HTML string directly into your conversation's artifact directory using your native `write_file` tool with `ArtifactMetadata(UserFacing=true, RequestFeedback=false)` and embed each chart **directly inline in your chat reply** using `<agent-embed src="file:///<artifact_path>/<chart>.html"></agent-embed>` so the user sees all interactive animated charts live in the conversation without opening external files.

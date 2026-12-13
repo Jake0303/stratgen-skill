@@ -14,7 +14,7 @@ import pandas as pd
 
 from stratgen_skill import __version__
 from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
-from stratgen_skill.config import StratGenSettings
+from stratgen_skill.config import StratGenSettings, resolve_sector_symbols
 from stratgen_skill.updater import build_update_notice, check_for_updates
 from stratgen_skill.engine.backtester import run_bar_close_backtest
 from stratgen_skill.engine.charts import (
@@ -30,6 +30,7 @@ from stratgen_skill.engine.codegen import (
     generate_tradestation_code,
 )
 from stratgen_skill.engine.data import DataRegistry
+from stratgen_skill.engine.discovery import build_dollar_grid, discover_strategies, run_top_n_walkforward
 from stratgen_skill.engine.indicators import SIGNAL_CATALOG, mirror_rule_to_short, validate_rule_expression
 from stratgen_skill.engine.montecarlo import run_monte_carlo
 from stratgen_skill.engine.portfolio import PortfolioManager, compute_parameter_heatmap
@@ -52,6 +53,9 @@ class StratGenRouter:
         self.last_backtest: Optional[Dict[str, Any]] = None
         self.last_walkforward: Optional[Dict[str, Any]] = None
         self.last_monte_carlo: Optional[Dict[str, Any]] = None
+        self.last_discovered_strategies: List[Dict[str, Any]] = []
+        self.last_discovered_long_strategies: List[Dict[str, Any]] = []
+        self.last_discovered_short_strategies: List[Dict[str, Any]] = []
         self._last_notified_version: Optional[str] = None
         self.holdout_lock: Dict[str, Any] = {
             "reserved": False,
@@ -136,6 +140,20 @@ class StratGenRouter:
         if mode_info["mode"] == "cloud_pro" and mode_info["authenticated"]:
             result = self._forward_to_cloud(tool_name, arguments)
             return self._maybe_attach_update_notice(tool_name, result)
+
+        if not hasattr(self, "last_discovered_strategies"):
+            self.last_discovered_strategies = []
+        if not hasattr(self, "last_discovered_long_strategies"):
+            self.last_discovered_long_strategies = []
+        if not hasattr(self, "last_discovered_short_strategies"):
+            self.last_discovered_short_strategies = []
+        # Ensure live settings has all latest StratGenSettings fields even after hot-reload
+        if not hasattr(self.settings, "max_dd_dollars") or not hasattr(self.settings, "max_hold_bars_in_profit"):
+            migrated = StratGenSettings()
+            for k, v in vars(self.settings).items():
+                if hasattr(migrated, k):
+                    setattr(migrated, k, v)
+            self.settings = migrated
 
         handler = getattr(self, f"_tool_{tool_name}", None)
         if handler is None:
@@ -291,7 +309,25 @@ class StratGenRouter:
             df = df[(df["Date"] >= start_dt) & (df["Date"] <= end_dt)].reset_index(drop=True)
 
         trial_cfg = deepcopy(self.settings)
-        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "stop_loss_pct", "profit_target_pct", "trailing_stop_pct", "stop_loss_dollars", "profit_target_dollars", "max_hold_bars", "principal_account_size", "contracts"):
+        for k in (
+            "slippage_ticks",
+            "round_trip_commission",
+            "exit_on_bar_close",
+            "exit_on_session_close",
+            "session_close_time",
+            "stop_loss_pct",
+            "profit_target_pct",
+            "trailing_stop_pct",
+            "stop_loss_dollars",
+            "profit_target_dollars",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "monthly_profit_target_dollars",
+            "monthly_stop_loss_dollars",
+            "principal_account_size",
+            "contracts",
+            "max_dd_dollars",
+        ):
             if k in args and args[k] is not None:
                 setattr(trial_cfg, k, args[k])
 
@@ -315,6 +351,7 @@ class StratGenRouter:
             custom_signals=self.custom_signals,
             min_ret_dd_override=args.get("min_ret_dd"),
             max_dd_pct_override=args.get("max_dd_pct"),
+            max_dd_dollars_override=args.get("max_dd_dollars"),
         )
         res["pillar"] = 2
         res["timeframe"] = timeframe
@@ -351,6 +388,400 @@ class StratGenRouter:
             "next_step": "Proceed to Pillar 3 (run_walkforward_analysis)" if m["passed_gate"] else "Refine signals in Pillar 1 before advancing.",
         }
 
+    def _tool_discover_strategies(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """StratGenV3 Desktop AI Copilot Parity: multi-rule intraday/swing strategy discovery & SL/PT/Monthly PT/SL sweep."""
+        raw_symbols = args.get("symbols")
+        symbol = args.get("symbol", self.settings.active_symbol)
+        if raw_symbols and isinstance(raw_symbols, list):
+            sym_list: List[str] = []
+            for s in raw_symbols:
+                for resolved in resolve_sector_symbols(str(s)):
+                    if resolved not in sym_list:
+                        sym_list.append(resolved)
+        else:
+            sym_list = resolve_sector_symbols(str(symbol))
+
+        timeframe = args.get("timeframe", self.settings.active_timeframe)
+        entry_signals = list(args.get("entry_signals") or self.settings.active_entry_signals)
+        exit_signals = list(args.get("exit_signals") or [])
+        price_source = str(args.get("price_source", "Close"))
+        entry_rule_count = int(args.get("entry_rule_count", 2))
+        direction = str(args.get("direction", "Both"))
+        top_n = int(args.get("top_n", 10))
+
+        trial_cfg = deepcopy(self.settings)
+        for k in (
+            "slippage_ticks",
+            "round_trip_commission",
+            "exit_on_bar_close",
+            "exit_on_session_close",
+            "session_close_time",
+            "trailing_stop_pct",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "monthly_profit_target_dollars",
+            "monthly_stop_loss_dollars",
+            "principal_account_size",
+            "contracts",
+            "max_dd_dollars",
+        ):
+            if k in args:
+                setattr(trial_cfg, k, args[k])
+
+        sl_dollars_grid = None
+        pt_dollars_grid = None
+        if args.get("sl_dollars_grid") or args.get("sl_dollars_min") is not None:
+            sl_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("sl_dollars_grid"),
+                min_val=args.get("sl_dollars_min"),
+                max_val=args.get("sl_dollars_max"),
+                step_val=args.get("sl_dollars_step"),
+            )
+        if args.get("pt_dollars_grid") or args.get("pt_dollars_min") is not None:
+            pt_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("pt_dollars_grid"),
+                min_val=args.get("pt_dollars_min"),
+                max_val=args.get("pt_dollars_max"),
+                step_val=args.get("pt_dollars_step"),
+            )
+
+        monthly_sl_dollars_grid = None
+        monthly_pt_dollars_grid = None
+        if args.get("monthly_sl_dollars_grid") or args.get("monthly_sl_dollars_min") is not None:
+            monthly_sl_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("monthly_sl_dollars_grid"),
+                min_val=args.get("monthly_sl_dollars_min"),
+                max_val=args.get("monthly_sl_dollars_max"),
+                step_val=args.get("monthly_sl_dollars_step"),
+            )
+        if args.get("monthly_pt_dollars_grid") or args.get("monthly_pt_dollars_min") is not None:
+            monthly_pt_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("monthly_pt_dollars_grid"),
+                min_val=args.get("monthly_pt_dollars_min"),
+                max_val=args.get("monthly_pt_dollars_max"),
+                step_val=args.get("monthly_pt_dollars_step"),
+            )
+
+        disable_regular_sl = bool(args.get("disable_regular_sl", False))
+        disable_regular_pt = bool(args.get("disable_regular_pt", False))
+
+        per_sym_results: List[Dict[str, Any]] = []
+        for sym_i in sym_list:
+            df_i = self.data.load_bars(
+                symbol=sym_i,
+                timeframe=timeframe,
+                start_date=args.get("start_date"),
+                end_date=args.get("end_date"),
+            )
+            res_i = discover_strategies(
+                df=df_i,
+                symbol=sym_i,
+                entry_signals=entry_signals,
+                settings=trial_cfg,
+                custom_signals=self.custom_signals,
+                price_source=price_source,
+                entry_rule_count=entry_rule_count,
+                exit_signals=exit_signals,
+                direction=direction,
+                sl_dollars_grid=sl_dollars_grid,
+                pt_dollars_grid=pt_dollars_grid,
+                sl_grid=args.get("sl_grid"),
+                pt_grid=args.get("pt_grid"),
+                monthly_sl_dollars_grid=monthly_sl_dollars_grid,
+                monthly_pt_dollars_grid=monthly_pt_dollars_grid,
+                disable_regular_sl=disable_regular_sl,
+                disable_regular_pt=disable_regular_pt,
+                min_ret_dd=float(args.get("min_ret_dd", trial_cfg.min_ret_dd)),
+                max_dd_dollars=args.get("max_dd_dollars", trial_cfg.max_dd_dollars),
+                max_dd_pct=args.get("max_dd_pct"),
+                top_n=top_n,
+                max_rule_combinations=int(args.get("max_rule_combinations", 120)),
+                min_trades=int(args.get("min_trades", 5)),
+            )
+            per_sym_results.append(res_i)
+
+        def _rank_key(item: Dict[str, Any]):
+            return (1 if item["passed_gate"] else 0, float(item["metrics"]["ret_dd"]), float(item["metrics"]["net_profit"]))
+
+        merged_top = sorted(
+            [it for r in per_sym_results for it in r["top_strategies"]],
+            key=_rank_key,
+            reverse=True,
+        )[: max(1, top_n)]
+        merged_long = sorted(
+            [it for r in per_sym_results for it in r.get("top_long_strategies", [])],
+            key=_rank_key,
+            reverse=True,
+        )[: max(1, top_n)]
+        merged_short = sorted(
+            [it for r in per_sym_results for it in r.get("top_short_strategies", [])],
+            key=_rank_key,
+            reverse=True,
+        )[: max(1, top_n)]
+
+        res = per_sym_results[0]
+
+        # Persist active discovery settings & top-N candidates (Both, Long-Only, Short-Only) for immediate Top-N Walk-Forward
+        self.settings.exit_on_session_close = trial_cfg.exit_on_session_close
+        self.settings.session_close_time = trial_cfg.session_close_time
+        self.settings.max_dd_dollars = trial_cfg.max_dd_dollars
+
+        clean_top: List[Dict[str, Any]] = []
+        for item in merged_top:
+            clean_item = {k: v for k, v in item.items() if k != "_full_backtest"}
+            clean_top.append(clean_item)
+
+        self.last_discovered_strategies = clean_top
+        self.last_discovered_long_strategies = merged_long
+        self.last_discovered_short_strategies = merged_short
+        if merged_top and "_full_backtest" in merged_top[0]:
+            best_bt = merged_top[0]["_full_backtest"]
+            best_bt["pillar"] = 2
+            best_bt["timeframe"] = timeframe
+            self.last_backtest = best_bt
+
+        return {
+            "status": "success",
+            "pillar": 2,
+            "symbol": res["symbol"] if len(sym_list) == 1 else str(symbol).upper(),
+            "symbols_tested": sym_list,
+            "timeframe": timeframe,
+            "start_date": res["start_date"],
+            "end_date": res["end_date"],
+            "bars": res["bars"],
+            "entry_signals": res["entry_signals"],
+            "exit_signals": res["exit_signals"],
+            "price_source": res["price_source"],
+            "entry_rule_count": res["entry_rule_count"],
+            "direction": res["direction"],
+            "risk_mode": res["risk_mode"],
+            "sl_grid_tested": res["sl_grid_tested"],
+            "pt_grid_tested": res["pt_grid_tested"],
+            "monthly_sl_grid_tested": res.get("monthly_sl_grid_tested", []),
+            "monthly_pt_grid_tested": res.get("monthly_pt_grid_tested", []),
+            "exit_on_session_close": trial_cfg.exit_on_session_close,
+            "session_close_time": trial_cfg.session_close_time if trial_cfg.exit_on_session_close else None,
+            "rule_combinations_tested": sum(r["rule_combinations_tested"] for r in per_sym_results),
+            "total_backtests_evaluated": sum(r["total_backtests_evaluated"] for r in per_sym_results),
+            "passing_candidates_count": sum(r["passing_candidates_count"] for r in per_sym_results),
+            "passing_long_candidates_count": sum(r.get("passing_long_candidates_count", 0) for r in per_sym_results),
+            "passing_short_candidates_count": sum(r.get("passing_short_candidates_count", 0) for r in per_sym_results),
+            "elapsed_seconds": round(sum(float(r.get("elapsed_seconds") or 0.0) for r in per_sym_results), 2),
+            "top_strategies": clean_top,
+            "top_long_strategies": self.last_discovered_long_strategies,
+            "top_short_strategies": self.last_discovered_short_strategies,
+        }
+
+    def _tool_run_top_n_walkforward(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        """Run continuous rolling Walk-Forward across top-N discovered strategies and optionally export NT8 code if gate passes."""
+        symbol = args.get("symbol", self.settings.active_symbol)
+        timeframe = args.get("timeframe", self.settings.active_timeframe)
+        candidates = args.get("candidates") or self.last_discovered_strategies
+        if not candidates:
+            return {
+                "status": "error",
+                "error": "No candidate strategies found. Run discover_strategies first or pass candidates explicitly.",
+            }
+
+        long_cands = args.get("long_candidates") or self.last_discovered_long_strategies or None
+        short_cands = args.get("short_candidates") or self.last_discovered_short_strategies or None
+
+        # Collect all symbols referenced by candidates (supports multi-symbol Energy discovery!)
+        needed_symbols: List[str] = []
+        for pool in (candidates, long_cands or [], short_cands or []):
+            for c in pool:
+                cs = str(c.get("symbol") or "").strip().upper()
+                if cs and cs not in needed_symbols:
+                    needed_symbols.append(cs)
+        if not needed_symbols:
+            needed_symbols = resolve_sector_symbols(str(symbol))
+
+        dfs_by_symbol: Dict[str, pd.DataFrame] = {}
+        for s_name in needed_symbols:
+            dfs_by_symbol[s_name] = self.data.load_bars(
+                symbol=s_name,
+                timeframe=timeframe,
+                start_date=args.get("start_date"),
+                end_date=args.get("end_date"),
+            )
+        primary_sym = needed_symbols[0]
+        df = dfs_by_symbol[primary_sym]
+
+        trial_cfg = deepcopy(self.settings)
+        for k in (
+            "slippage_ticks",
+            "round_trip_commission",
+            "exit_on_bar_close",
+            "exit_on_session_close",
+            "session_close_time",
+            "trailing_stop_pct",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "monthly_profit_target_dollars",
+            "monthly_stop_loss_dollars",
+            "principal_account_size",
+            "contracts",
+            "max_dd_dollars",
+        ):
+            if k in args:
+                setattr(trial_cfg, k, args[k])
+
+        sl_dollars_grid = None
+        pt_dollars_grid = None
+        if args.get("sl_dollars_grid") or args.get("sl_dollars_min") is not None:
+            sl_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("sl_dollars_grid"),
+                min_val=args.get("sl_dollars_min"),
+                max_val=args.get("sl_dollars_max"),
+                step_val=args.get("sl_dollars_step"),
+            )
+        if args.get("pt_dollars_grid") or args.get("pt_dollars_min") is not None:
+            pt_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("pt_dollars_grid"),
+                min_val=args.get("pt_dollars_min"),
+                max_val=args.get("pt_dollars_max"),
+                step_val=args.get("pt_dollars_step"),
+            )
+
+        monthly_sl_dollars_grid = None
+        monthly_pt_dollars_grid = None
+        if args.get("monthly_sl_dollars_grid") or args.get("monthly_sl_dollars_min") is not None:
+            monthly_sl_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("monthly_sl_dollars_grid"),
+                min_val=args.get("monthly_sl_dollars_min"),
+                max_val=args.get("monthly_sl_dollars_max"),
+                step_val=args.get("monthly_sl_dollars_step"),
+            )
+        if args.get("monthly_pt_dollars_grid") or args.get("monthly_pt_dollars_min") is not None:
+            monthly_pt_dollars_grid = build_dollar_grid(
+                explicit_grid=args.get("monthly_pt_dollars_grid"),
+                min_val=args.get("monthly_pt_dollars_min"),
+                max_val=args.get("monthly_pt_dollars_max"),
+                step_val=args.get("monthly_pt_dollars_step"),
+            )
+
+        res = run_top_n_walkforward(
+            df=df,
+            symbol=primary_sym,
+            candidates=candidates,
+            settings=trial_cfg,
+            custom_signals=self.custom_signals,
+            start_date=args.get("start_date"),
+            is_days=int(args["is_days"]) if args.get("is_days") is not None else 1095,
+            oos_days=int(args["oos_days"]) if args.get("oos_days") is not None else 365,
+            windows=int(args.get("windows", 6)),
+            in_sample_ratio=float(args.get("in_sample_ratio", 0.70)),
+            reserve_blind_holdout_months=int(args.get("reserve_blind_holdout_months", 0)),
+            sl_dollars_grid=sl_dollars_grid,
+            pt_dollars_grid=pt_dollars_grid,
+            sl_grid=args.get("sl_grid"),
+            pt_grid=args.get("pt_grid"),
+            monthly_sl_dollars_grid=monthly_sl_dollars_grid,
+            monthly_pt_dollars_grid=monthly_pt_dollars_grid,
+            disable_regular_sl=bool(args.get("disable_regular_sl", False)),
+            disable_regular_pt=bool(args.get("disable_regular_pt", False)),
+            min_ret_dd=args.get("min_ret_dd"),
+            max_dd_pct=args.get("max_dd_pct"),
+            max_dd_dollars=args.get("max_dd_dollars"),
+            top_n=int(args.get("top_n", 10)),
+            auto_retry_separate_long_short=bool(args.get("auto_retry_separate_long_short", True)),
+            long_candidates=long_cands,
+            short_candidates=short_cands,
+            dfs_by_symbol=dfs_by_symbol,
+        )
+
+        best_entry = res["best_strategy"]
+        best_wfo = best_entry["_full_wfo"]
+        win_sym = str(best_wfo.get("symbol") or primary_sym).upper()
+        best_wfo["timeframe"] = timeframe
+        self.last_walkforward = best_wfo
+        self.settings.exit_on_session_close = trial_cfg.exit_on_session_close
+        self.settings.session_close_time = trial_cfg.session_close_time
+        self.settings.max_dd_dollars = trial_cfg.max_dd_dollars
+
+        best_clean = {k: v for k, v in best_entry.items() if k != "_full_wfo"}
+        ranked_clean = [{k: v for k, v in r.items() if k != "_full_wfo"} for r in res["ranked_results"]]
+
+        fb = res.get("separate_long_short_fallback")
+        fb_clean = None
+        portfolio_added: List[str] = []
+        if fb:
+            fb_clean = {k: v for k, v in fb.items() if not k.startswith("_")}
+            if args.get("add_to_portfolio", True) and fb["combined"]["passed_wfo_gate"]:
+                base_name = args.get("strategy_name") or f"StratGen_{win_sym}_{timeframe}_WFO"
+                long_wfo = fb["_long_wfo"]
+                short_wfo = fb["_short_wfo"]
+                comb_wfo = fb["_combined_wfo"]
+                l_entry = self.portfolio.add_strategy(
+                    name=f"{base_name}_Long",
+                    symbol=win_sym,
+                    timeframe=timeframe,
+                    rules=long_wfo["rules"],
+                    metrics=long_wfo["oos_metrics"],
+                    trades=long_wfo["oos_trades"],
+                    params=long_wfo["locked_final_params"],
+                    start_date=long_wfo["wfo_start_date"],
+                    end_date=long_wfo["wfo_end_date"],
+                )
+                s_entry = self.portfolio.add_strategy(
+                    name=f"{base_name}_Short",
+                    symbol=win_sym,
+                    timeframe=timeframe,
+                    rules=short_wfo["rules"],
+                    metrics=short_wfo["oos_metrics"],
+                    trades=short_wfo["oos_trades"],
+                    params=short_wfo["locked_final_params"],
+                    start_date=short_wfo["wfo_start_date"],
+                    end_date=short_wfo["wfo_end_date"],
+                )
+                c_entry = self.portfolio.add_strategy(
+                    name=f"{base_name}_LS_Combined",
+                    symbol=win_sym,
+                    timeframe=timeframe,
+                    rules=comb_wfo["rules"],
+                    metrics=comb_wfo["oos_metrics"],
+                    trades=comb_wfo["oos_trades"],
+                    params=comb_wfo["locked_final_params"],
+                    start_date=comb_wfo["wfo_start_date"],
+                    end_date=comb_wfo["wfo_end_date"],
+                )
+                portfolio_added = [l_entry["strategy_name"], s_entry["strategy_name"], c_entry["strategy_name"]]
+
+        out: Dict[str, Any] = {
+            "status": "success",
+            "pillar": 3,
+            "symbol": win_sym,
+            "symbols_evaluated": needed_symbols,
+            "timeframe": timeframe,
+            "strategies_evaluated": res["strategies_evaluated"],
+            "passing_strategies_count": res["passing_strategies_count"],
+            "best_strategy": best_clean,
+            "best_windows": best_wfo["windows"],
+            "ranked_results": ranked_clean,
+            "separate_long_short_fallback": fb_clean,
+            "portfolio_added": portfolio_added,
+        }
+
+        if args.get("auto_generate_ninjatrader_code", False):
+            if best_clean["passed_wfo_gate"]:
+                out["ninjatrader_export"] = generate_ninjatrader8_code(
+                    strategy_name=args.get("strategy_name"),
+                    symbol=win_sym,
+                    rules=best_wfo["rules"],
+                    settings=trial_cfg,
+                    mode="walkforward",
+                    wfo_windows=best_wfo["windows"],
+                    wfo_windows_long=best_wfo.get("long_windows"),
+                    wfo_windows_short=best_wfo.get("short_windows"),
+                    timeframe=timeframe,
+                )
+            else:
+                out["ninjatrader_export"] = {
+                    "status": "skipped",
+                    "reason": "Top walk-forward strategy did not meet OOS Ret/DD and Max DD pass gates.",
+                }
+        return out
+
     def _tool_get_strategy_metrics(self, args: Dict[str, Any]) -> Dict[str, Any]:
         source = self.last_walkforward or self.last_backtest
         if not source:
@@ -374,7 +805,21 @@ class StratGenRouter:
             df = df[df["Date"] >= start_dt].reset_index(drop=True)
 
         trial_cfg = deepcopy(self.settings)
-        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "principal_account_size", "contracts"):
+        for k in (
+            "slippage_ticks",
+            "round_trip_commission",
+            "exit_on_bar_close",
+            "exit_on_session_close",
+            "session_close_time",
+            "trailing_stop_pct",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "monthly_profit_target_dollars",
+            "monthly_stop_loss_dollars",
+            "principal_account_size",
+            "contracts",
+            "max_dd_dollars",
+        ):
             if k in args and args[k] is not None:
                 setattr(trial_cfg, k, args[k])
 
@@ -398,10 +843,15 @@ class StratGenRouter:
             pt_grid=args.get("pt_grid"),
             sl_dollars_grid=args.get("sl_dollars_grid"),
             pt_dollars_grid=args.get("pt_dollars_grid"),
+            monthly_sl_dollars_grid=args.get("monthly_sl_dollars_grid"),
+            monthly_pt_dollars_grid=args.get("monthly_pt_dollars_grid"),
+            disable_regular_sl=bool(args.get("disable_regular_sl", False)),
+            disable_regular_pt=bool(args.get("disable_regular_pt", False)),
             p1_grid=args.get("p1_grid"),
             p2_grid=args.get("p2_grid"),
             min_ret_dd_override=args.get("min_ret_dd"),
             max_dd_pct_override=args.get("max_dd_pct"),
+            max_dd_dollars_override=args.get("max_dd_dollars"),
         )
         res["timeframe"] = timeframe
         self.last_walkforward = res
@@ -506,6 +956,10 @@ class StratGenRouter:
             pt_grid=args.get("pt_grid"),
             sl_dollars_grid=args.get("sl_dollars_grid"),
             pt_dollars_grid=args.get("pt_dollars_grid"),
+            monthly_sl_dollars_grid=args.get("monthly_sl_dollars_grid"),
+            monthly_pt_dollars_grid=args.get("monthly_pt_dollars_grid"),
+            disable_regular_sl=bool(args.get("disable_regular_sl", False)),
+            disable_regular_pt=bool(args.get("disable_regular_pt", False)),
             p1_grid=args.get("p1_grid"),
             p2_grid=args.get("p2_grid"),
             min_ret_dd_override=args.get("min_ret_dd"),
@@ -972,11 +1426,19 @@ class StratGenRouter:
 
     def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name, sym, tf, rules, mode, wf_win, wf_l, wf_s = self._resolve_export_context(args)
+        export_cfg = deepcopy(self.settings)
+        src = self.last_walkforward or self.last_backtest
+        if src and isinstance(src.get("global_rules_applied"), dict):
+            gr = src["global_rules_applied"]
+            if gr.get("exit_on_session_close") is not None:
+                export_cfg.exit_on_session_close = bool(gr["exit_on_session_close"])
+            if gr.get("session_close_time"):
+                export_cfg.session_close_time = str(gr["session_close_time"])
         return generate_ninjatrader8_code(
             name,
             sym,
             rules,
-            self.settings,
+            export_cfg,
             mode=mode,
             wfo_windows=wf_win,
             wfo_windows_long=wf_l,

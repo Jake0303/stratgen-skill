@@ -114,9 +114,20 @@ class _RuleTranspiler:
             return -node.operand.value
         return self._emit(node)
 
+    def _extract_price_source_and_args(self, raw_args: List[ast.AST]) -> tuple[Optional[str], List[Any]]:
+        """Extract optional price series name (e.g., Low, High, Open, Close, Typical) from first or last arg."""
+        price_names = {"Open", "High", "Low", "Close", "Typical", "Median", "Weighted"}
+        if not raw_args:
+            return None, []
+        if isinstance(raw_args[0], ast.Name) and raw_args[0].id in price_names:
+            return raw_args[0].id, [self._arg_val(a) for a in raw_args[1:]]
+        if isinstance(raw_args[-1], ast.Name) and raw_args[-1].id in price_names:
+            return raw_args[-1].id, [self._arg_val(a) for a in raw_args[:-1]]
+        return None, [self._arg_val(a) for a in raw_args]
+
     def _emit_indicator(self, name: str, raw_args: List[ast.AST]) -> str:
         key = name.upper()
-        args = [self._arg_val(a) for a in raw_args]
+        price_src, args = self._extract_price_source_and_args(raw_args)
 
         # Canonicalize aliases
         alias_map = {
@@ -127,6 +138,15 @@ class _RuleTranspiler:
             "DONCHIANLOW": "DONCHIAN_LOW",
             "KELTNERUPPER": "KELTNER_UPPER",
             "KELTNERLOWER": "KELTNER_LOWER",
+            "CHOP": "CHOPPINESSINDEX",
+            "CI": "CHOPPINESSINDEX",
+            "SESSION_VWAP": "VWAP",
+            "VOLUME_ROC": "VROC",
+            "LINREG": "LINEARREGRESSION",
+            "MLR": "LINEARREGRESSION",
+            "TSF": "TIMESERIESFORECAST",
+            "FORECAST": "TIMESERIESFORECAST",
+            "LRS": "LINEARREGRESSIONSLOPE",
         }
         key = alias_map.get(key, key)
         self.used_indicators.append((key, tuple(args)))
@@ -138,8 +158,16 @@ class _RuleTranspiler:
                 kw = "crosses above" if key == "CROSSABOVE" else "crosses below"
                 return f"(({a_expr}) {kw} ({b_expr}))"
             if self.target == "ninjatrader":
-                a_prev = a_expr.replace("[0]", "[1]")
-                b_prev = b_expr.replace("[0]", "[1]")
+                def _shift_nt_expr(expr_s: str) -> str:
+                    out_s = expr_s.replace("[0]", "[1]").replace("CalcSessionVWAP(", "CalcSessionVWAPPrev(")
+                    out_s = re.sub(
+                        r"(Calc(?:LinearRegression|TimeSeriesForecast|LinearRegressionSlope)\([^()]*),\s*0\)",
+                        r"\1, 1)",
+                        out_s,
+                    )
+                    return out_s
+                a_prev = _shift_nt_expr(a_expr)
+                b_prev = _shift_nt_expr(b_expr)
                 return (
                     f"(({a_expr} > {b_expr}) && ({a_prev} <= {b_prev}))"
                     if key == "CROSSABOVE"
@@ -154,6 +182,30 @@ class _RuleTranspiler:
 
         if self.target == "ninjatrader":
             p = int(args[0]) if len(args) >= 1 else 20
+            nt_src = f"{price_src}, " if (price_src and price_src != "Close") else ""
+            if key == "CHOPPINESSINDEX":
+                p_ci = int(args[0]) if len(args) >= 1 else 14
+                return f"CalcChoppinessIndex({p_ci})"
+            if key == "VWAP":
+                vw_src = price_src or "Typical"
+                return f"CalcSessionVWAP({vw_src})"
+            if key == "VROC":
+                p_vr = int(args[0]) if len(args) >= 1 else 14
+                sm_vr = int(args[1]) if len(args) >= 2 else 1
+                return f"VROC({p_vr}, {sm_vr})[0]"
+            if key == "LINEARREGRESSION":
+                p_lr = int(args[0]) if len(args) >= 1 else 14
+                lr_src = price_src or "Close"
+                return f"CalcLinearRegression({lr_src}, {p_lr}, 0)"
+            if key == "TIMESERIESFORECAST":
+                p_tsf = int(args[0]) if len(args) >= 1 else 14
+                f_tsf = int(args[1]) if len(args) >= 2 else 1
+                tsf_src = price_src or "Close"
+                return f"CalcTimeSeriesForecast({tsf_src}, {p_tsf}, {f_tsf}, 0)"
+            if key == "LINEARREGRESSIONSLOPE":
+                p_lrs = int(args[0]) if len(args) >= 1 else 14
+                lrs_src = price_src or "Close"
+                return f"CalcLinearRegressionSlope({lrs_src}, {p_lrs}, 0)"
             if key == "KELTNER_UPPER":
                 m = float(args[1]) if len(args) > 1 else 2.0
                 return f"KeltnerChannel({m:g}, {p}).Upper[0]"
@@ -161,40 +213,42 @@ class _RuleTranspiler:
                 m = float(args[1]) if len(args) > 1 else 2.0
                 return f"KeltnerChannel({m:g}, {p}).Lower[0]"
             if key == "SMA":
-                return f"SMA({p})[0]"
+                return f"SMA({nt_src}{p})[0]"
             if key == "EMA":
-                return f"EMA({p})[0]"
+                return f"EMA({nt_src}{p})[0]"
             if key == "WMA":
-                return f"WMA({p})[0]"
+                return f"WMA({nt_src}{p})[0]"
             if key == "HMA":
-                return f"HMA({p})[0]"
+                return f"HMA({nt_src}{p})[0]"
             if key == "ZLEMA":
-                return f"ZLEMA({p})[0]"
+                return f"ZLEMA({nt_src}{p})[0]"
             if key == "RSI":
-                return f"RSI({p}, 1)[0]"
+                p_r = int(args[0]) if len(args) >= 1 else 14
+                return f"RSI({nt_src}{p_r}, 1)[0]"
             if key == "MACD":
                 f = int(args[0]) if len(args) > 0 else 12
                 s = int(args[1]) if len(args) > 1 else 26
                 sig = int(args[2]) if len(args) > 2 else 9
-                return f"MACD({f}, {s}, {sig})[0]"
+                return f"MACD({nt_src}{f}, {s}, {sig})[0]"
             if key == "MOM":
-                return f"Momentum({p})[0]"
+                return f"Momentum({nt_src}{p})[0]"
             if key == "ROC":
-                return f"ROC({p})[0]"
+                return f"ROC({nt_src}{p})[0]"
             if key == "STOCH_K":
                 return f"StochasticsFast(3, {p}).K[0]"
             if key == "ATR":
                 return f"ATR({p})[0]"
             if key == "ZSCORE":
-                return f"((StdDev({p})[0] > 1e-9) ? ((Close[0] - SMA({p})[0]) / StdDev({p})[0]) : 0.0)"
+                px_ref = f"{price_src}[0]" if price_src else "Close[0]"
+                return f"((StdDev({nt_src}{p})[0] > 1e-9) ? (({px_ref} - SMA({nt_src}{p})[0]) / StdDev({nt_src}{p})[0]) : 0.0)"
             if key == "BB_UPPER":
                 m = float(args[1]) if len(args) > 1 else 2.0
-                return f"Bollinger({m}, {p}).Upper[0]"
+                return f"Bollinger({nt_src}{m}, {p}).Upper[0]"
             if key == "BB_MID":
-                return f"SMA({p})[0]"
+                return f"SMA({nt_src}{p})[0]"
             if key == "BB_LOWER":
                 m = float(args[1]) if len(args) > 1 else 2.0
-                return f"Bollinger({m}, {p}).Lower[0]"
+                return f"Bollinger({nt_src}{m}, {p}).Lower[0]"
             if key == "DONCHIAN_HIGH":
                 return f"MAX(High, {p})[1]"
             if key == "DONCHIAN_LOW":
@@ -202,13 +256,35 @@ class _RuleTranspiler:
             raise ValueError(f"Unsupported indicator for NinjaTrader 8: {name}")
 
         if self.target == "quantconnect":
-            args_str = ", ".join(repr(a) for a in args)
+            qc_args = list(args)
+            if price_src:
+                qc_args.append(price_src)
+            args_str = ", ".join(repr(a) for a in qc_args)
             if args_str:
                 return f'self._ind("{key}", {args_str})'
             return f'self._ind("{key}")'
 
         # TradeStation EasyLanguage & MultiCharts PowerLanguage
         p = int(args[0]) if len(args) >= 1 else 20
+        el_src = price_src or "Close"
+        if key == "CHOPPINESSINDEX":
+            p_ci = int(args[0]) if len(args) >= 1 else 14
+            return f"(100 * Log(Summation(TrueRange, {p_ci}) / MaxList(Highest(High, {p_ci}) - Lowest(Low, {p_ci}), 0.0001)) / Log({p_ci}))"
+        if key == "VWAP":
+            return "VWAP"
+        if key == "VROC":
+            p_vr = int(args[0]) if len(args) >= 1 else 14
+            return f"Iff(Volume[{p_vr}] > 0, ((Volume - Volume[{p_vr}]) / Volume[{p_vr}]) * 100, 0)"
+        if key == "LINEARREGRESSION":
+            p_lr = int(args[0]) if len(args) >= 1 else 14
+            return f"LinearRegValue({el_src}, {p_lr}, 0)"
+        if key == "TIMESERIESFORECAST":
+            p_tsf = int(args[0]) if len(args) >= 1 else 14
+            f_tsf = int(args[1]) if len(args) >= 2 else 1
+            return f"LinearRegValue({el_src}, {p_tsf}, -{f_tsf})"
+        if key == "LINEARREGRESSIONSLOPE":
+            p_lrs = int(args[0]) if len(args) >= 1 else 14
+            return f"LinearRegSlope({el_src}, {p_lrs})"
         if key == "KELTNER_UPPER":
             m = float(args[1]) if len(args) > 1 else 2.0
             return f"(Average((High + Low + Close) / 3, {p}) + {m:g} * Average(High - Low, {p}))"
@@ -216,42 +292,43 @@ class _RuleTranspiler:
             m = float(args[1]) if len(args) > 1 else 2.0
             return f"(Average((High + Low + Close) / 3, {p}) - {m:g} * Average(High - Low, {p}))"
         if key == "SMA":
-            return f"Average(Close, {p})"
+            return f"Average({el_src}, {p})"
         if key == "EMA":
-            return f"XAverage(Close, {p})"
+            return f"XAverage({el_src}, {p})"
         if key == "WMA":
-            return f"WAverage(Close, {p})"
+            return f"WAverage({el_src}, {p})"
         if key == "HMA":
             half = max(1, p // 2)
             sq = max(1, int(p ** 0.5))
-            return f"WAverage(2 * WAverage(Close, {half}) - WAverage(Close, {p}), {sq})"
+            return f"WAverage(2 * WAverage({el_src}, {half}) - WAverage({el_src}, {p}), {sq})"
         if key == "ZLEMA":
             lag = max(1, (p - 1) // 2)
-            return f"XAverage(Close + (Close - Close[{lag}]), {p})"
+            return f"XAverage({el_src} + ({el_src} - {el_src}[{lag}]), {p})"
         if key == "RSI":
-            return f"RSI(Close, {p})"
+            p_r = int(args[0]) if len(args) >= 1 else 14
+            return f"RSI({el_src}, {p_r})"
         if key == "MACD":
             f = int(args[0]) if len(args) > 0 else 12
             s = int(args[1]) if len(args) > 1 else 26
-            return f"MACD(Close, {f}, {s})"
+            return f"MACD({el_src}, {f}, {s})"
         if key == "MOM":
-            return f"Momentum(Close, {p})"
+            return f"Momentum({el_src}, {p})"
         if key == "ROC":
-            return f"RateOfChange(Close, {p})"
+            return f"RateOfChange({el_src}, {p})"
         if key == "STOCH_K":
             return f"FastK({p})"
         if key == "ATR":
             return f"AvgTrueRange({p})"
         if key == "ZSCORE":
-            return f"Iff(StdDev(Close, {p}, 1) > 0, (Close - Average(Close, {p})) / StdDev(Close, {p}, 1), 0)"
+            return f"Iff(StdDev({el_src}, {p}, 1) > 0, ({el_src} - Average({el_src}, {p})) / StdDev({el_src}, {p}, 1), 0)"
         if key == "BB_UPPER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return f"BollingerBand(Close, {p}, {m})"
+            return f"BollingerBand({el_src}, {p}, {m})"
         if key == "BB_MID":
-            return f"Average(Close, {p})"
+            return f"Average({el_src}, {p})"
         if key == "BB_LOWER":
             m = float(args[1]) if len(args) > 1 else 2.0
-            return f"BollingerBand(Close, {p}, -{m})"
+            return f"BollingerBand({el_src}, {p}, -{m})"
         if key == "DONCHIAN_HIGH":
             return f"Highest(High, {p})[1]"
         if key == "DONCHIAN_LOW":
@@ -268,25 +345,21 @@ class _RuleTranspiler:
 
         if isinstance(node, ast.Name):
             field = node.id
-            if field in ("Open", "High", "Low", "Close", "Volume"):
+            if field in ("Open", "High", "Low", "Close", "Volume", "Typical", "Median", "Weighted"):
                 if self.target == "ninjatrader":
                     return f"{field}[0]"
                 if self.target == "quantconnect":
-                    return f"bar.{field}"
+                    return f"bar.{field}" if field in ("Open", "High", "Low", "Close", "Volume") else "bar.Close"
                 return field
-            prev_map = {
-                "PrevOpen1": ("Open[1]", "self._opens[-2]", "Open[1]"),
-                "PrevHigh1": ("High[1]", "self._highs[-2]", "High[1]"),
-                "PrevLow1": ("Low[1]", "self._lows[-2]", "Low[1]"),
-                "PrevClose1": ("Close[1]", "self._closes[-2]", "Close[1]"),
-                "PrevVolume1": ("Volume[1]", "self._volumes[-2]", "Volume[1]"),
-            }
-            if field in prev_map:
+            m_prev = re.match(r"^Prev(Open|High|Low|Close|Volume)(\d+)$", field)
+            if m_prev:
+                col, shift_s = m_prev.group(1), int(m_prev.group(2))
                 if self.target == "ninjatrader":
-                    return prev_map[field][0]
+                    return f"{col}[{shift_s}]"
                 if self.target == "quantconnect":
-                    return prev_map[field][1]
-                return prev_map[field][2]
+                    qc_attr = {"Open": "_opens", "High": "_highs", "Low": "_lows", "Close": "_closes", "Volume": "_volumes"}[col]
+                    return f"self.{qc_attr}[-{shift_s + 1}]"
+                return f"{col}[{shift_s}]"
             return field
 
         if isinstance(node, ast.Call):
@@ -367,6 +440,8 @@ def generate_ninjatrader8_code(
     pt_pct = float(settings.profit_target_pct or 0.0)
     sl_usd = float(settings.stop_loss_dollars or 0.0)
     pt_usd = float(settings.profit_target_dollars or 0.0)
+    mpt_usd = float(settings.monthly_profit_target_dollars or 0.0)
+    msl_usd = float(settings.monthly_stop_loss_dollars or 0.0)
     trail_pct = float(settings.trailing_stop_pct or 0.0)
     nbars = int(settings.max_hold_bars or 0)
     slip = float(settings.slippage_ticks)
@@ -403,6 +478,12 @@ def generate_ninjatrader8_code(
             return float(w.get("selected_profit_target_dollars", pt_usd)), float(w.get("selected_stop_loss_dollars", sl_usd))
         return float(w.get("selected_profit_target_pct", pt_pct)), float(w.get("selected_stop_loss_pct", sl_pct))
 
+    def _win_mpt_msl(w: Dict[str, Any]):
+        return (
+            float(w.get("selected_monthly_profit_target_dollars", mpt_usd)),
+            float(w.get("selected_monthly_stop_loss_dollars", msl_usd)),
+        )
+
     # Header comment block matching StratGenV3 Desktop format
     wf_comment_lines = [
         f"/* Strategy Name : {cls}",
@@ -416,25 +497,27 @@ def generate_ninjatrader8_code(
         wf_comment_lines.append("* Boundary Mode : HalfOpen")
         for idx, w in enumerate(wins_l):
             w_pt, w_sl = _win_pt_sl(w)
+            w_mpt, w_msl = _win_mpt_msl(w)
             w_l_ent = w.get("selected_long_entry") or long_entry_raw
             w_l_ext = w.get("selected_long_exit") or long_exit_raw
             wf_comment_lines.append(
                 f"*  [L{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
                 f"entry: {w_l_ent}  exit: {w_l_ext}  "
                 f"PT:{w_pt:g} SL:{w_sl:g} TR:{trail_pct:g} "
-                f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
+                f"NBars:{nbars} NBarsProfit:0 MPT:{w_mpt:g} MSL:{w_msl:g}"
             )
         if side_tag in ("S", "LS"):
             wf_comment_lines.append("* Walk-Forward Windows (Short):")
             for idx, w in enumerate(wins_s):
                 w_pt, w_sl = _win_pt_sl(w)
+                w_mpt, w_msl = _win_mpt_msl(w)
                 w_s_ent = w.get("selected_short_entry") or short_entry_raw
                 w_s_ext = w.get("selected_short_exit") or short_exit_raw
                 wf_comment_lines.append(
                     f"*  [S{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
                     f"entry: {w_s_ent}  exit: {w_s_ext}  "
                     f"PT:{w_pt:g} SL:{w_sl:g} TR:{trail_pct:g} "
-                    f"NBars:{nbars} NBarsProfit:0 MPT:0 MSL:0"
+                    f"NBars:{nbars} NBarsProfit:0 MPT:{w_mpt:g} MSL:{w_msl:g}"
                 )
         wf_comment_lines.append("*/")
     header_comments = "\n".join(wf_comment_lines)
@@ -451,10 +534,11 @@ def generate_ninjatrader8_code(
                 oos_s = _to_csharp_date(w["oos_start"])
                 oos_e = _to_csharp_date(w["oos_end"])
                 w_pt, w_sl = _win_pt_sl(w)
+                w_mpt, w_msl = _win_mpt_msl(w)
                 cfg_lines.extend(
                     [
                         f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
-                        f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {trail_pct}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = 0; _mslL[{idx}] = 0;",
+                        f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {trail_pct}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = {w_mpt}; _mslL[{idx}] = {w_msl};",
                     ]
                 )
                 w_l_ent_cs = nt.transpile(w.get("selected_long_entry") or rules.get("long_entry"))
@@ -463,8 +547,10 @@ def generate_ninjatrader8_code(
                     f"        case {idx}: longEntrySignal = {w_l_ent_cs}; longExitSignal = {w_l_ext_cs}; break;"
                 )
             final_pt_l, final_sl_l = _win_pt_sl(wins_l[-1])
+            final_mpt_l, final_msl_l = _win_mpt_msl(wins_l[-1])
         else:
             final_pt_l, final_sl_l = (pt_usd if use_currency else pt_pct), (sl_usd if use_currency else sl_pct)
+            final_mpt_l, final_msl_l = mpt_usd, msl_usd
             long_switch_cases.append(f"        case 0: longEntrySignal = {long_entry_cs}; longExitSignal = {long_exit_cs}; break;")
 
         if wins_s:
@@ -474,10 +560,11 @@ def generate_ninjatrader8_code(
                 oos_s = _to_csharp_date(w["oos_start"])
                 oos_e = _to_csharp_date(w["oos_end"])
                 w_pt, w_sl = _win_pt_sl(w)
+                w_mpt, w_msl = _win_mpt_msl(w)
                 cfg_lines.extend(
                     [
                         f"        _warmupStartS[{idx}] = {is_s}; _startS[{idx}] = {oos_s}; _endS[{idx}] = {oos_e};",
-                        f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = 0; _mslS[{idx}] = 0;",
+                        f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {trail_pct}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = {w_mpt}; _mslS[{idx}] = {w_msl};",
                     ]
                 )
                 w_s_ent_cs = nt.transpile(w.get("selected_short_entry") or rules.get("short_entry"))
@@ -486,8 +573,10 @@ def generate_ninjatrader8_code(
                     f"        case {idx}: shortEntrySignal = {w_s_ent_cs}; shortExitSignal = {w_s_ext_cs}; break;"
                 )
             final_pt_s, final_sl_s = _win_pt_sl(wins_s[-1])
+            final_mpt_s, final_msl_s = _win_mpt_msl(wins_s[-1])
         else:
             final_pt_s, final_sl_s = final_pt_l, final_sl_l
+            final_mpt_s, final_msl_s = final_mpt_l, final_msl_l
             short_switch_cases.append(f"        case 0: shortEntrySignal = {short_entry_cs}; shortExitSignal = {short_exit_cs}; break;")
     else:
         base_pt = pt_usd if use_currency else pt_pct
@@ -495,9 +584,9 @@ def generate_ninjatrader8_code(
         cfg_lines.extend(
             [
                 "        _warmupStartL[0] = new DateTime(2010, 1, 1); _startL[0] = new DateTime(2010, 1, 1); _endL[0] = new DateTime(2099, 12, 31);",
-                f"        _ptL[0] = {base_pt}; _slL[0] = {base_sl}; _trL[0] = {trail_pct}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = 0; _mslL[0] = 0;",
+                f"        _ptL[0] = {base_pt}; _slL[0] = {base_sl}; _trL[0] = {trail_pct}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = {mpt_usd}; _mslL[0] = {msl_usd};",
                 "        _warmupStartS[0] = new DateTime(2010, 1, 1); _startS[0] = new DateTime(2010, 1, 1); _endS[0] = new DateTime(2099, 12, 31);",
-                f"        _ptS[0] = {base_pt}; _slS[0] = {base_sl}; _trS[0] = {trail_pct}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = 0; _mslS[0] = 0;",
+                f"        _ptS[0] = {base_pt}; _slS[0] = {base_sl}; _trS[0] = {trail_pct}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = {mpt_usd}; _mslS[0] = {msl_usd};",
             ]
         )
         long_switch_cases.append(
@@ -508,10 +597,18 @@ def generate_ninjatrader8_code(
         )
         final_pt_l = final_pt_s = base_pt
         final_sl_l = final_sl_s = base_sl
+        final_mpt_l = final_mpt_s = mpt_usd
+        final_msl_l = final_msl_s = msl_usd
 
     wf_config_block = "\n".join(cfg_lines)
     long_switch_block = "\n".join(long_switch_cases)
     short_switch_block = "\n".join(short_switch_cases)
+
+    exit_sess = bool(getattr(settings, "exit_on_session_close", False))
+    sc_str = str(getattr(settings, "session_close_time", "15:30") or "15:30")
+    sc_parts = sc_str.split(":")
+    sc_h = int(sc_parts[0]) if len(sc_parts) >= 1 and sc_parts[0].isdigit() else 15
+    sc_m = int(sc_parts[1]) if len(sc_parts) >= 2 and sc_parts[1].isdigit() else 30
 
     code = f"""#region Using declarations
 using System;
@@ -541,7 +638,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     private const bool wfBoundaryHalfOpen = true;
     private const bool usePerc = {"true" if use_perc else "false"};
     private const bool useCurrency = {"true" if use_currency else "false"};
-    private const bool exitOnSessionClose = false;
+    private const bool exitOnSessionClose = {"true" if exit_sess else "false"};
     private const bool enableReversals = false;
     private bool _periodLockedLong;
     private bool _periodLockedShort;
@@ -639,15 +736,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         LongTrailStop = {trail_pct};
         LongNBars = {nbars};
         LongNBarsProfit = 0;
-        LongMonthProfitTarget = 0;
-        LongMonthStopLoss = 0;
+        LongMonthProfitTarget = {final_mpt_l};
+        LongMonthStopLoss = {final_msl_l};
         ShortProfitTarget = {final_pt_s};
         ShortStopLoss = {final_sl_s};
         ShortTrailStop = {trail_pct};
         ShortNBars = {nbars};
         ShortNBarsProfit = 0;
-        ShortMonthProfitTarget = 0;
-        ShortMonthStopLoss = 0;
+        ShortMonthProfitTarget = {final_mpt_s};
+        ShortMonthStopLoss = {final_msl_s};
         _periodLockedLong = false;
         _periodLockedShort = false;
         lastMonthKey = 0;
@@ -678,9 +775,93 @@ namespace NinjaTrader.NinjaScript.Strategies
         _nbpS   = new int[{n_win_s}];
         _mptS   = new double[{n_win_s}];
         _mslS   = new double[{n_win_s}];
-        _sessionCloseTime = new TimeSpan(15, 30, 0);
+        _sessionCloseTime = new TimeSpan({sc_h}, {sc_m}, 0);
 {wf_config_block}
       }}
+    }}
+
+    private double CalcChoppinessIndex(int period)
+    {{
+      int p = Math.Max(2, period);
+      if (CurrentBar < p) return 50.0;
+      double trSum = 0.0;
+      double hh = double.MinValue;
+      double ll = double.MaxValue;
+      for (int k = 0; k < p; k++)
+      {{
+        double hi = High[k];
+        double lo = Low[k];
+        double prevC = Close[k + 1];
+        double tr = Math.Max(hi - lo, Math.Max(Math.Abs(hi - prevC), Math.Abs(lo - prevC)));
+        trSum += tr;
+        if (hi > hh) hh = hi;
+        if (lo < ll) ll = lo;
+      }}
+      double span = hh - ll;
+      if (span <= 1e-9 || trSum <= 1e-9) return 50.0;
+      double ci = 100.0 * Math.Log10(trSum / span) / Math.Log10(p);
+      return Math.Max(0.0, Math.Min(100.0, ci));
+    }}
+
+    private double CalcSessionVWAP(ISeries<double> priceSeries, int offset = 0)
+    {{
+      if (CurrentBar < offset) return priceSeries[0];
+      DateTime sessDate = Time[offset].Date;
+      double cumPV = 0.0;
+      double cumV = 0.0;
+      for (int k = offset; k <= CurrentBar; k++)
+      {{
+        if (Time[k].Date != sessDate) break;
+        double vol = Math.Max(0.0, Volume[k]);
+        cumPV += priceSeries[k] * vol;
+        cumV += vol;
+      }}
+      return cumV > 1e-9 ? (cumPV / cumV) : priceSeries[offset];
+    }}
+
+    private double CalcSessionVWAPPrev(ISeries<double> priceSeries)
+    {{
+      return CalcSessionVWAP(priceSeries, 1);
+    }}
+
+    private double CalcLinearRegressionSlope(ISeries<double> priceSeries, int period, int barsAgo = 0)
+    {{
+      int p = Math.Max(2, period);
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + p - 1) return 0.0;
+      double meanX = (p + 1.0) / 2.0;
+      double varX = p * (p * p - 1.0) / 12.0;
+      if (varX <= 0.0) return 0.0;
+      double covXY = 0.0;
+      for (int i = 0; i < p; i++)
+      {{
+        double x = p - i;
+        double y = priceSeries[i + barsAgo];
+        covXY += (x - meanX) * y;
+      }}
+      return covXY / varX;
+    }}
+
+    private double CalcLinearRegression(ISeries<double> priceSeries, int period, int barsAgo = 0)
+    {{
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (period <= 1 || CurrentBar < barsAgo + period - 1) return priceSeries[safeBarsAgo];
+      double slope = CalcLinearRegressionSlope(priceSeries, period, barsAgo);
+      double sumY = 0.0;
+      for (int i = 0; i < period; i++) sumY += priceSeries[i + barsAgo];
+      return (sumY / period) + (slope * ((period - 1.0) / 2.0));
+    }}
+
+    private double CalcTimeSeriesForecast(ISeries<double> priceSeries, int period, int forecast = 1, int barsAgo = 0)
+    {{
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (period <= 1 || CurrentBar < barsAgo + period - 1) return priceSeries[safeBarsAgo];
+      double slope = CalcLinearRegressionSlope(priceSeries, period, barsAgo);
+      double sumY = 0.0;
+      for (int i = 0; i < period; i++) sumY += priceSeries[i + barsAgo];
+      return (sumY / period) + (slope * (((period - 1.0) / 2.0) + forecast));
     }}
 
     private int ResolveWindowIndex(DateTime barTime, DateTime[] starts, DateTime[] ends, int fallbackIdx)
@@ -778,14 +959,26 @@ namespace NinjaTrader.NinjaScript.Strategies
 {short_switch_block}
       }}
 
+      // Intraday session close flatten (e.g. 15:30)
+      bool atSessionClose = exitOnSessionClose && Time[0].TimeOfDay >= _sessionCloseTime;
+      if (atSessionClose)
+      {{
+        if (Position.MarketPosition == MarketPosition.Long) {{ ExitLong("SessionClose_BarClose", "SG_Long"); return; }}
+        if (Position.MarketPosition == MarketPosition.Short) {{ ExitShort("SessionClose_BarClose", "SG_Short"); return; }}
+        return;
+      }}
+
       // Global Rule: Evaluate PT, SL, Trail, NBars, and Signal Exits strictly ON BAR CLOSE
       if (Position.MarketPosition == MarketPosition.Long)
       {{
         if (Close[0] > _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double totalMonthPnlL = _periodRealizedLong + curPnl;
         double trailDd = _peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
+        if (actMptL > 0 && totalMonthPnlL >= actMptL) {{ _periodLockedLong = true; ExitLong("MonthlyPT_BarClose", "SG_Long"); return; }}
+        if (actMslL > 0 && totalMonthPnlL <= -actMslL) {{ _periodLockedLong = true; ExitLong("MonthlySL_BarClose", "SG_Long"); return; }}
         if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose", "SG_Long"); return; }}
         if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose", "SG_Long"); return; }}
         if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose", "SG_Long"); return; }}
@@ -798,8 +991,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (Close[0] < _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double totalMonthPnlS = _periodRealizedShort + curPnl;
         double trailDd = _peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
+        if (actMptS > 0 && totalMonthPnlS >= actMptS) {{ _periodLockedShort = true; ExitShort("MonthlyPT_BarClose", "SG_Short"); return; }}
+        if (actMslS > 0 && totalMonthPnlS <= -actMslS) {{ _periodLockedShort = true; ExitShort("MonthlySL_BarClose", "SG_Short"); return; }}
         if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose", "SG_Short"); return; }}
         if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose", "SG_Short"); return; }}
         if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose", "SG_Short"); return; }}
@@ -843,6 +1039,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             "slippage_ticks": slip,
             "round_trip_commission": settings.round_trip_commission,
             "boundary_mode": "HalfOpen",
+            "exit_on_session_close": exit_sess,
+            "session_close_time": sc_str if exit_sess else None,
         },
         "code": code,
     }

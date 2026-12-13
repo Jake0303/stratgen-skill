@@ -23,12 +23,36 @@ DEFAULT_INSTRUMENTS: Dict[str, InstrumentSpec] = {
     "YM": InstrumentSpec("YM", tick_size=1.0, point_value=5.0, asset_class="Futures"),
     "RTY": InstrumentSpec("RTY", tick_size=0.10, point_value=50.0, asset_class="Futures"),
     "CL": InstrumentSpec("CL", tick_size=0.01, point_value=1000.0, asset_class="Futures"),
+    "NG": InstrumentSpec("NG", tick_size=0.001, point_value=10000.0, asset_class="Futures"),
+    "BZ": InstrumentSpec("BZ", tick_size=0.01, point_value=1000.0, asset_class="Futures"),
+    "HO": InstrumentSpec("HO", tick_size=0.0001, point_value=42000.0, asset_class="Futures"),
+    "RB": InstrumentSpec("RB", tick_size=0.0001, point_value=42000.0, asset_class="Futures"),
     "GC": InstrumentSpec("GC", tick_size=0.10, point_value=100.0, asset_class="Futures"),
     "SI": InstrumentSpec("SI", tick_size=0.005, point_value=5000.0, asset_class="Futures"),
+    "ZB": InstrumentSpec("ZB", tick_size=0.03125, point_value=1000.0, asset_class="Futures"),
+    "ZN": InstrumentSpec("ZN", tick_size=0.015625, point_value=1000.0, asset_class="Futures"),
     "SPY": InstrumentSpec("SPY", tick_size=0.01, point_value=100.0, asset_class="Equities"),
     "QQQ": InstrumentSpec("QQQ", tick_size=0.01, point_value=100.0, asset_class="Equities"),
     "BTCUSD": InstrumentSpec("BTCUSD", tick_size=1.0, point_value=1.0, asset_class="Crypto"),
 }
+
+SECTOR_SYMBOL_GROUPS: Dict[str, list[str]] = {
+    "ENERGY": ["CL", "NG", "BZ", "HO", "RB"],
+    "ENERGIES": ["CL", "NG", "BZ", "HO", "RB"],
+    "METALS": ["GC", "SI"],
+    "INDICES": ["ES", "NQ", "YM", "RTY"],
+    "EQUITY_INDICES": ["ES", "NQ", "YM", "RTY"],
+    "BONDS": ["ZB", "ZN"],
+    "RATES": ["ZB", "ZN"],
+}
+
+
+def resolve_sector_symbols(symbol_or_sector: str) -> list[str]:
+    """Expand a StratGenV3 sector name (e.g. 'Energy' -> ['CL','NG','BZ','HO','RB']) or return [symbol]."""
+    key = (symbol_or_sector or "").strip().upper().replace(" ", "_")
+    if key in SECTOR_SYMBOL_GROUPS:
+        return list(SECTOR_SYMBOL_GROUPS[key])
+    return [symbol_or_sector.strip().upper()]
 
 
 def get_instrument_spec(symbol: str) -> InstrumentSpec:
@@ -66,10 +90,18 @@ class StratGenSettings:
     stop_loss_dollars: Optional[float] = None
     profit_target_dollars: Optional[float] = None
     max_hold_bars: Optional[int] = None
+    max_hold_bars_in_profit: Optional[int] = None
+    monthly_profit_target_dollars: Optional[float] = None
+    monthly_stop_loss_dollars: Optional[float] = None
+
+    # Intraday Session Controls
+    exit_on_session_close: bool = False
+    session_close_time: str = "15:30"
 
     # 5-Pillar Default Pass Gates
     min_ret_dd: float = 2.0
     max_dd_pct_of_principal: float = 10.0
+    max_dd_dollars: Optional[float] = None
     pillar2_years: float = 2.0
     pillar3_years: float = 7.0
     pillar4_mc_simulations: int = 1000
@@ -83,6 +115,8 @@ class StratGenSettings:
     active_exit_signals: list[str] = field(default_factory=list)
 
     def max_allowed_dd_dollars(self) -> float:
+        if self.max_dd_dollars is not None and self.max_dd_dollars > 0:
+            return float(self.max_dd_dollars)
         return self.principal_account_size * (self.max_dd_pct_of_principal / 100.0)
 
     def to_dict(self) -> Dict[str, Any]:

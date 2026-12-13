@@ -24,9 +24,12 @@ YAHOO_SYMBOL_ALIASES: Dict[str, str] = {
     "YM": "YM=F",
     "RTY": "RTY=F",
     "CL": "CL=F",
+    "NG": "NG=F",
+    "BZ": "BZ=F",
+    "HO": "HO=F",
+    "RB": "RB=F",
     "GC": "GC=F",
     "SI": "SI=F",
-    "NG": "NG=F",
     "ZB": "ZB=F",
     "ZN": "ZN=F",
     "BTCUSD": "BTC-USD",
@@ -103,8 +106,8 @@ def generate_synthetic_ohlcv(
         seed = sum(ord(c) * (i + 1) for i, c in enumerate(sym)) % 100_000
 
     rng = np.random.default_rng(seed)
-    n_bars = int(years * 252) if timeframe.lower() in ("daily", "1d", "1440m") else int(years * 252 * 6)
-    freq = "B" if timeframe.lower() in ("daily", "1d", "1440m") else "60min"
+    n_bars = int(years * 252) if timeframe.lower() in ("daily", "1d", "1440", "1440m") else int(years * 252 * 6)
+    freq = "B" if timeframe.lower() in ("daily", "1d", "1440", "1440m") else "60min"
 
     end_date = pd.Timestamp("2026-12-01")
     dates = pd.date_range(end=end_date, periods=n_bars, freq=freq)
@@ -115,6 +118,10 @@ def generate_synthetic_ohlcv(
         "YM": 36000.0,
         "RTY": 2000.0,
         "CL": 75.0,
+        "NG": 3.0,
+        "BZ": 78.0,
+        "HO": 2.4,
+        "RB": 2.2,
         "GC": 2100.0,
         "SPY": 450.0,
         "BTCUSD": 55000.0,
@@ -127,8 +134,8 @@ def generate_synthetic_ohlcv(
     returns = np.zeros(n_bars, dtype=np.float64)
     ou_state = 0.0
     theta = 0.14
-    sigma = 0.011 if timeframe.lower() in ("daily", "1d", "1440m") else 0.0045
-    drift = 0.00032 if timeframe.lower() in ("daily", "1d", "1440m") else 0.00005
+    sigma = 0.011 if timeframe.lower() in ("daily", "1d", "1440", "1440m") else 0.0045
+    drift = 0.00032 if timeframe.lower() in ("daily", "1d", "1440", "1440m") else 0.00005
 
     shocks = rng.normal(0.0, sigma, size=n_bars)
     for i in range(n_bars):
@@ -470,6 +477,7 @@ class DataRegistry:
             "4h": "4h",
             "daily": "1d",
             "1d": "1d",
+            "1440": "1d",
             "1440m": "1d",
         }
         interval = tf_map.get(timeframe.strip().lower(), "1d")
@@ -532,6 +540,7 @@ class DataRegistry:
             "60m": ("1Hour", "1h"),
             "daily": ("1Day", "Daily"),
             "1d": ("1Day", "Daily"),
+            "1440": ("1Day", "Daily"),
             "1440m": ("1Day", "Daily"),
         }
         alpaca_tf, tf_norm = tf_map.get(timeframe.strip().lower(), ("1Min", "1m"))
@@ -622,6 +631,7 @@ class DataRegistry:
             "60m": ("ohlcv-1h", "1h"),
             "daily": ("ohlcv-1d", "Daily"),
             "1d": ("ohlcv-1d", "Daily"),
+            "1440": ("ohlcv-1d", "Daily"),
             "1440m": ("ohlcv-1d", "Daily"),
         }
         schema, tf_norm = schema_map.get(timeframe.strip().lower(), ("ohlcv-1m", "1m"))

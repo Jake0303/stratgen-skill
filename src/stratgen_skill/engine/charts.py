@@ -45,7 +45,19 @@ def _compute_mtm_and_buyhold(
     else:
         sub = df_s
 
-    dates = sub["Date"].dt.strftime("%Y-%m-%d").tolist()
+    # Downsample high-frequency intraday datasets (e.g. 1m multi-year = 1M+ bars) to daily close bars
+    # so the generated zero-CDN HTML chart stays compact (<200 KB) and embeds cleanly in chat UIs.
+    if len(sub) > 3500:
+        day_keys = pd.to_datetime(sub["Date"]).dt.normalize()
+        sub = sub.groupby(day_keys, sort=False).last().reset_index(drop=True)
+    if len(sub) > 3000:
+        step = max(1, len(sub) // 2500)
+        idx = list(range(0, len(sub), step))
+        if idx[-1] != len(sub) - 1:
+            idx.append(len(sub) - 1)
+        sub = sub.iloc[idx].reset_index(drop=True)
+
+    dates = pd.to_datetime(sub["Date"]).dt.strftime("%Y-%m-%d").tolist()
     ts_arr = sub["Date"].to_numpy()
     closes = sub["Close"].to_numpy(dtype=np.float64)
     n = len(sub)
