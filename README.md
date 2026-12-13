@@ -52,6 +52,7 @@ For ChatGPT Actions / Custom GPTs, import [`openai/openapi.yaml`](openai/openapi
 ---
 
 **Sample Prompts**
+Nasdaq E-Mini Futures (NQ) Swing Trend Strategy
 ```
 Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strategy on 1440-minute bars:
 
@@ -60,6 +61,7 @@ Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strate
 - Show the combined OOS aggregate metrics, animated Equity vs Buy & Hold chart, visual OHLCV trades chart, and 1,000-sim OOS Monte Carlo with median values and animated chart.
 - If the walk-forward OOS Ret/DD > 2, export full Walk-Forward NinjaTrader 8 C# code to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\ and stop there.
 ```
+S&P500 E-Mini Futures (ES) Intraday Trend Strategy
 ```
 Using stratgen, use my imported ES 1m dataset C:\Users\Jacob\AppData\Local\StratGen\Data\Server\ES1.csv
 
@@ -77,7 +79,25 @@ After walk-forward completes:
    - OHLCV Trades Chart (generate_trades_chart with source="walkforward", include_html=true)
 3. If the walk-forward (or separate Long + Short fallback) passed with OOS Ret/DD > 2 and Max DD < $25,000, save the verbatim NinjaTrader 8 C# strategy file directly to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\<canonical_filename>.cs and report the saved file path, then stop there.
 ```
+Gasoline Futures (RB) Forecast Strategy
+```
+Use the stratgen skill to find me a swing Energy strategy (RB) on 1440 minute (Daily) bars using Yahoo Finance data (RB=F).
 
+Discovery (2019-01-01 through 2020-12-31):
+- Entry signals: LinearRegression, TimeSeriesForecast (1 entry rule, no indicator exits)
+- Monthly Stop Loss: $3,000 to $5,000 step $1,000
+- Monthly Profit Target: $3,000 to $5,000 step $1,000
+- Disable regular SL, regular PT, trailing stop, N-bars exit, and N-bars profit exit
+- Swing mode (no intraday session-close flattening)
+- Goal: Return to Drawdown > 2.0 (no Max DD % cap — use max_dd_pct = 100)
+
+Walk-Forward Analysis:
+- Walk-forward the top 10 discovered strategies from 2019-01-01 through today with 365 in-sample days and 365 out-of-sample days (sweeping the same $3,000–$5,000 step $1,000 monthly SL/PT grids, no regular SL/PT, no blind holdout reservation)
+- Goal: OOS Return to Drawdown > 2.0 (max_dd_pct = 100)
+
+Code Export:
+- Once the walk-forward completes, if the winning strategy has OOS Return to Drawdown > 2.0, generate the Ninja code to my desktop. Chart trades, buy and hold compare and the monte carlo.
+```
 ## The 5 Chronological Pillars
 
 | Pillar | Window | Default Pass Gate |
