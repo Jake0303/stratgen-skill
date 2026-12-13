@@ -446,6 +446,7 @@ def generate_ninjatrader8_code(
     nbars = int(settings.max_hold_bars or 0)
     slip = float(settings.slippage_ticks)
     is_wf = mode.lower() == "walkforward" or bool(wfo_windows or wfo_windows_long or wfo_windows_short)
+    share_periodic_risk = not bool(wfo_windows_long and wfo_windows_short)
 
     wins_l = list(wfo_windows_long or wfo_windows or []) if is_wf else []
     wins_s = list(wfo_windows_short or wfo_windows or []) if is_wf else []
@@ -640,6 +641,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     private const bool useCurrency = {"true" if use_currency else "false"};
     private const bool exitOnSessionClose = {"true" if exit_sess else "false"};
     private const bool enableReversals = false;
+    private const bool sharePeriodicRiskAcrossSides = {"true" if share_periodic_risk else "false"};
     private bool _periodLockedLong;
     private bool _periodLockedShort;
     private int lastMonthKey;
@@ -941,10 +943,21 @@ namespace NinjaTrader.NinjaScript.Strategies
       double actMptS = !useLiveOverride && _activeShort >= 0 && _mptS[_activeShort] > 0 ? _mptS[_activeShort] : ShortMonthProfitTarget;
       double actMslS = !useLiveOverride && _activeShort >= 0 && _mslS[_activeShort] > 0 ? _mslS[_activeShort] : ShortMonthStopLoss;
 
-      if (actMptL > 0 && _periodRealizedLong >= actMptL) _periodLockedLong = true;
-      if (actMslL > 0 && _periodRealizedLong <= -actMslL) _periodLockedLong = true;
-      if (actMptS > 0 && _periodRealizedShort >= actMptS) _periodLockedShort = true;
-      if (actMslS > 0 && _periodRealizedShort <= -actMslS) _periodLockedShort = true;
+      if (sharePeriodicRiskAcrossSides)
+      {{
+        double sharedRealized = _periodRealizedLong + _periodRealizedShort;
+        double sharedMpt = _activeLong >= 0 ? actMptL : actMptS;
+        double sharedMsl = _activeLong >= 0 ? actMslL : actMslS;
+        if (sharedMpt > 0 && sharedRealized >= sharedMpt) {{ _periodLockedLong = true; _periodLockedShort = true; }}
+        if (sharedMsl > 0 && sharedRealized <= -sharedMsl) {{ _periodLockedLong = true; _periodLockedShort = true; }}
+      }}
+      else
+      {{
+        if (actMptL > 0 && _periodRealizedLong >= actMptL) _periodLockedLong = true;
+        if (actMslL > 0 && _periodRealizedLong <= -actMslL) _periodLockedLong = true;
+        if (actMptS > 0 && _periodRealizedShort >= actMptS) _periodLockedShort = true;
+        if (actMslS > 0 && _periodRealizedShort <= -actMslS) _periodLockedShort = true;
+      }}
 
       bool longEntrySignal = false, longExitSignal = false;
       bool shortEntrySignal = false, shortExitSignal = false;
@@ -974,11 +987,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (Close[0] > _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
-        double totalMonthPnlL = _periodRealizedLong + curPnl;
+        double totalMonthPnlL = (sharePeriodicRiskAcrossSides ? (_periodRealizedLong + _periodRealizedShort) : _periodRealizedLong) + curPnl;
         double trailDd = _peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actMptL > 0 && totalMonthPnlL >= actMptL) {{ _periodLockedLong = true; ExitLong("MonthlyPT_BarClose", "SG_Long"); return; }}
-        if (actMslL > 0 && totalMonthPnlL <= -actMslL) {{ _periodLockedLong = true; ExitLong("MonthlySL_BarClose", "SG_Long"); return; }}
+        if (actMptL > 0 && totalMonthPnlL >= actMptL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlyPT_BarClose", "SG_Long"); return; }}
+        if (actMslL > 0 && totalMonthPnlL <= -actMslL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlySL_BarClose", "SG_Long"); return; }}
         if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose", "SG_Long"); return; }}
         if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose", "SG_Long"); return; }}
         if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose", "SG_Long"); return; }}
@@ -991,11 +1004,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (Close[0] < _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
-        double totalMonthPnlS = _periodRealizedShort + curPnl;
+        double totalMonthPnlS = (sharePeriodicRiskAcrossSides ? (_periodRealizedLong + _periodRealizedShort) : _periodRealizedShort) + curPnl;
         double trailDd = _peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0;
         int barsHeld = CurrentBar - _entryBarIndex;
-        if (actMptS > 0 && totalMonthPnlS >= actMptS) {{ _periodLockedShort = true; ExitShort("MonthlyPT_BarClose", "SG_Short"); return; }}
-        if (actMslS > 0 && totalMonthPnlS <= -actMslS) {{ _periodLockedShort = true; ExitShort("MonthlySL_BarClose", "SG_Short"); return; }}
+        if (actMptS > 0 && totalMonthPnlS >= actMptS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlyPT_BarClose", "SG_Short"); return; }}
+        if (actMslS > 0 && totalMonthPnlS <= -actMslS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlySL_BarClose", "SG_Short"); return; }}
         if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose", "SG_Short"); return; }}
         if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose", "SG_Short"); return; }}
         if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose", "SG_Short"); return; }}

@@ -198,3 +198,26 @@ def test_energy_swing_prompt_end_to_end_discovery_wfo_and_nt8_codegen():
         assert "MonthlySL_BarClose" in code
         assert "_mptL[0] = " in code and "_mptL[0] = 0;" not in code
         assert "_mslL[0] = " in code and "_mslL[0] = 0;" not in code
+        # Unified Both WFO must share one strategy-wide periodic PT/SL lock across Long and Short
+        assert "private const bool sharePeriodicRiskAcrossSides = true;" in code
+        assert "if (sharePeriodicRiskAcrossSides) _periodLockedShort = true;" in code
+        assert "if (sharePeriodicRiskAcrossSides) _periodLockedLong = true;" in code
+
+        # Separate Long & Short WFO must preserve independent per-side periodic locks
+        nt_sep = generate_ninjatrader8_code(
+            strategy_name=None,
+            symbol=wfo["symbol"],
+            rules=wfo["best_strategy"]["rules"],
+            settings=StratGenSettings(
+                stop_loss_pct=None,
+                profit_target_pct=None,
+                monthly_profit_target_dollars=4000.0,
+                monthly_stop_loss_dollars=3000.0,
+                exit_on_session_close=False,
+            ),
+            mode="walkforward",
+            wfo_windows_long=wfo["best_windows"],
+            wfo_windows_short=wfo["best_windows"],
+            timeframe="1440",
+        )
+        assert "private const bool sharePeriodicRiskAcrossSides = false;" in nt_sep["code"]
