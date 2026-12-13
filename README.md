@@ -7,7 +7,7 @@
 I've had my share of successes and failures in algo trading. This skill distills all those lessons so you don't make the same mistakes!
 
 **StratGen** is a no-code skill focuses on build robust trading systems by avoiding overfitting with it's 5 pillars.
-
+![hippo](https://media2.giphy.com/media/v1.Y2lkPTc5MGI3NjExNGg2YWVuZDZ6a3U5a3ZmZTdxZTRxM2pjemtuNjM4OTRwZTY2bWt4MyZlcD12MV9pbnRlcm5hbF9naWZfYnlfaWQmY3Q9Zw/vv7oATqD0GMA1kWM2B/giphy.gif)
 Works with ChatGPT, Codex, Claude, Gemini, Antigravity + any of your other favorite LLMs.
 
 Run institutional-grade strategy research with **zero Desktop install**:
