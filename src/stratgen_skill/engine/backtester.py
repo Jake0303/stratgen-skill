@@ -32,6 +32,11 @@ _EXIT_REASONS = (
     "EndOfData_BarClose",
     "MonthlyProfitTarget_BarClose",
     "MonthlyStopLoss_BarClose",
+    "TrailingStopDollars_BarClose",
+    "DailyProfitTarget_BarClose",
+    "DailyStopLoss_BarClose",
+    "WeeklyProfitTarget_BarClose",
+    "WeeklyStopLoss_BarClose",
 )
 
 
@@ -42,7 +47,7 @@ if _HAS_NUMBA:
         closes: np.ndarray,
         bar_hhmm: np.ndarray,
         bar_day_keys: np.ndarray,
-        bar_months: np.ndarray,
+        bar_period_keys: np.ndarray,
         long_entries: np.ndarray,
         short_entries: np.ndarray,
         long_exits: np.ndarray,
@@ -59,10 +64,12 @@ if _HAS_NUMBA:
         sl_usd: float,
         pt_usd: float,
         trail_pct: float,
+        trail_usd: float,
         max_hold: int,
         max_hold_profit: int,
-        monthly_pt: float,
-        monthly_sl: float,
+        periodic_pt: float,
+        periodic_sl: float,
+        periodic_mode: int,
         max_trades: int,
         min_entry_idx: int,
     ):
@@ -86,22 +93,24 @@ if _HAS_NUMBA:
         pending_entry = 0
         pending_exit_code = 0
 
-        has_monthly = (monthly_pt > 0.0) or (monthly_sl > 0.0)
-        cur_month_key = bar_months[0]
-        month_realized_pnl = 0.0
-        month_locked = False
+        has_periodic = (periodic_pt > 0.0) or (periodic_sl > 0.0)
+        cur_period_key = bar_period_keys[0]
+        period_realized_pnl = 0.0
+        period_locked = False
         pv_qty = point_val * qty
+        pt_reason_code = 14 if periodic_mode == 1 else (16 if periodic_mode == 2 else 11)
+        sl_reason_code = 15 if periodic_mode == 1 else (17 if periodic_mode == 2 else 12)
 
         for i in range(1, n):
             o = opens[i]
             c = closes[i]
 
-            if has_monthly:
-                m_key = bar_months[i]
-                if m_key != cur_month_key:
-                    cur_month_key = m_key
-                    month_realized_pnl = 0.0
-                    month_locked = False
+            if has_periodic:
+                p_key = bar_period_keys[i]
+                if p_key != cur_period_key:
+                    cur_period_key = p_key
+                    period_realized_pnl = 0.0
+                    period_locked = False
 
             # 1. Execute orders submitted at prior bar close on current bar Open
             if pending_exit_code != 0 and pos != 0:
@@ -109,12 +118,12 @@ if _HAS_NUMBA:
                 raw_points = (o - raw_entry_price) if pos == 1 else (raw_entry_price - o)
                 gross_pnl = raw_points * pv_qty
                 net_pnl = gross_pnl - slip_cost_const - commission_const
-                if has_monthly:
-                    month_realized_pnl += net_pnl
-                    if monthly_pt > 0.0 and month_realized_pnl >= monthly_pt:
-                        month_locked = True
-                    if monthly_sl > 0.0 and month_realized_pnl <= -monthly_sl:
-                        month_locked = True
+                if has_periodic:
+                    period_realized_pnl += net_pnl
+                    if periodic_pt > 0.0 and period_realized_pnl >= periodic_pt:
+                        period_locked = True
+                    if periodic_sl > 0.0 and period_realized_pnl <= -periodic_sl:
+                        period_locked = True
                 if t_cnt < max_trades and entry_idx >= min_entry_idx:
                     out_entry_idx[t_cnt] = entry_idx
                     out_exit_idx[t_cnt] = i
@@ -133,7 +142,7 @@ if _HAS_NUMBA:
             if pending_entry != 0 and pos == 0:
                 if use_session_close and bar_hhmm[i] >= close_hhmm:
                     pending_entry = 0
-                elif month_locked:
+                elif period_locked:
                     pending_entry = 0
                 else:
                     pos = pending_entry
@@ -152,12 +161,12 @@ if _HAS_NUMBA:
                     raw_points = (c - raw_entry_price) if pos == 1 else (raw_entry_price - c)
                     gross_pnl = raw_points * pv_qty
                     net_pnl = gross_pnl - slip_cost_const - commission_const
-                    if has_monthly:
-                        month_realized_pnl += net_pnl
-                        if monthly_pt > 0.0 and month_realized_pnl >= monthly_pt:
-                            month_locked = True
-                        if monthly_sl > 0.0 and month_realized_pnl <= -monthly_sl:
-                            month_locked = True
+                    if has_periodic:
+                        period_realized_pnl += net_pnl
+                        if periodic_pt > 0.0 and period_realized_pnl >= periodic_pt:
+                            period_locked = True
+                        if periodic_sl > 0.0 and period_realized_pnl <= -periodic_sl:
+                            period_locked = True
                     if t_cnt < max_trades:
                         out_entry_idx[t_cnt] = entry_idx
                         out_exit_idx[t_cnt] = i
@@ -182,19 +191,21 @@ if _HAS_NUMBA:
                     unrealized_pct = ((c - entry_price) / entry_price) * 100.0
                     unrealized_dollars = (c - entry_price) * pv_qty
                     trail_dd_pct = ((peak_fav_price - c) / peak_fav_price) * 100.0 if peak_fav_price > 0.0 else 0.0
+                    trail_dd_dollars = (peak_fav_price - c) * pv_qty
                 else:
                     if c < peak_fav_price:
                         peak_fav_price = c
                     unrealized_pct = ((entry_price - c) / entry_price) * 100.0
                     unrealized_dollars = (entry_price - c) * pv_qty
                     trail_dd_pct = ((c - peak_fav_price) / peak_fav_price) * 100.0 if peak_fav_price > 0.0 else 0.0
+                    trail_dd_dollars = (c - peak_fav_price) * pv_qty
 
-                if has_monthly and monthly_pt > 0.0 and (month_realized_pnl + unrealized_dollars) >= monthly_pt:
-                    exit_code = 11
-                    month_locked = True
-                elif has_monthly and monthly_sl > 0.0 and (month_realized_pnl + unrealized_dollars) <= -monthly_sl:
-                    exit_code = 12
-                    month_locked = True
+                if has_periodic and periodic_pt > 0.0 and (period_realized_pnl + unrealized_dollars) >= periodic_pt:
+                    exit_code = pt_reason_code
+                    period_locked = True
+                elif has_periodic and periodic_sl > 0.0 and (period_realized_pnl + unrealized_dollars) <= -periodic_sl:
+                    exit_code = sl_reason_code
+                    period_locked = True
                 elif sl_pct > 0.0 and unrealized_pct <= -sl_pct:
                     exit_code = 1
                 elif sl_usd > 0.0 and unrealized_dollars <= -sl_usd:
@@ -205,6 +216,8 @@ if _HAS_NUMBA:
                     exit_code = 4
                 elif trail_pct > 0.0 and trail_dd_pct >= trail_pct:
                     exit_code = 5
+                elif trail_usd > 0.0 and trail_dd_dollars >= trail_usd:
+                    exit_code = 13
                 elif max_hold > 0 and bars_held >= max_hold:
                     exit_code = 6
                 elif max_hold_profit > 0 and bars_held >= max_hold_profit and unrealized_dollars > 0.0:
@@ -259,7 +272,7 @@ if _HAS_NUMBA:
                 continue
 
             # Flat: evaluate entries on bar close
-            if i < n - 1 and not month_locked:
+            if i < n - 1 and not period_locked:
                 if use_session_close and (bar_hhmm[i] >= close_hhmm or bar_day_keys[i + 1] != bar_day_keys[i]):
                     continue
                 if long_entries[i]:
@@ -788,12 +801,15 @@ def prepare_backtest_context(df: pd.DataFrame) -> Dict[str, Any]:
     bar_hhmm = (hours * 100) + minutes
     bar_day_keys = (years * 10000) + (months * 100) + days
     bar_months = (years * 100) + months
+    iso = dt_series.dt.isocalendar()
+    bar_weeks = (iso["year"].to_numpy(dtype=np.int32) * 100) + iso["week"].to_numpy(dtype=np.int32)
     return {
         "n": len(df),
         "raw_ts": raw_ts,
         "bar_hhmm": bar_hhmm,
         "bar_day_keys": bar_day_keys,
         "bar_months": bar_months,
+        "bar_weeks": bar_weeks,
         "has_intraday_times": bool(np.any(bar_hhmm != 0)),
         "opens": df["Open"].to_numpy(dtype=np.float64),
         "closes": df["Close"].to_numpy(dtype=np.float64),
@@ -849,6 +865,7 @@ def run_bar_close_backtest(
     bar_hhmm = ctx["bar_hhmm"]
     bar_day_keys = ctx["bar_day_keys"]
     bar_months = ctx["bar_months"]
+    bar_weeks = ctx.get("bar_weeks", bar_months)
     has_intraday_times = bool(ctx["has_intraday_times"])
     exit_on_session_close = bool(getattr(cfg, "exit_on_session_close", False))
     session_close_time = getattr(cfg, "session_close_time", "15:30")
@@ -869,20 +886,46 @@ def run_bar_close_backtest(
     sl_usd_raw = getattr(cfg, "stop_loss_dollars", None)
     pt_usd_raw = getattr(cfg, "profit_target_dollars", None)
     trail_pct_raw = getattr(cfg, "trailing_stop_pct", None)
+    trail_usd_raw = getattr(cfg, "trailing_stop_dollars", None)
     max_hold_raw = getattr(cfg, "max_hold_bars", None)
     max_hold_profit_raw = getattr(cfg, "max_hold_bars_in_profit", None)
     monthly_pt_raw = getattr(cfg, "monthly_profit_target_dollars", None)
     monthly_sl_raw = getattr(cfg, "monthly_stop_loss_dollars", None)
+    daily_pt_raw = getattr(cfg, "daily_profit_target_dollars", None)
+    daily_sl_raw = getattr(cfg, "daily_stop_loss_dollars", None)
+    weekly_pt_raw = getattr(cfg, "weekly_profit_target_dollars", None)
+    weekly_sl_raw = getattr(cfg, "weekly_stop_loss_dollars", None)
+    periodic_period_str = str(getattr(cfg, "periodic_risk_period", "Monthly") or "Monthly").strip().lower()
 
     sl_pct = abs(float(sl_pct_raw)) if (sl_pct_raw is not None and sl_pct_raw > 0) else None
     pt_pct = abs(float(pt_pct_raw)) if (pt_pct_raw is not None and pt_pct_raw > 0) else None
     sl_usd = abs(float(sl_usd_raw)) if (sl_usd_raw is not None and sl_usd_raw > 0) else None
     pt_usd = abs(float(pt_usd_raw)) if (pt_usd_raw is not None and pt_usd_raw > 0) else None
     trail_pct = abs(float(trail_pct_raw)) if (trail_pct_raw is not None and trail_pct_raw > 0) else None
+    trail_usd = abs(float(trail_usd_raw)) if (trail_usd_raw is not None and trail_usd_raw > 0) else None
     max_hold = int(max_hold_raw) if (max_hold_raw is not None and max_hold_raw > 0) else None
     max_hold_profit = int(max_hold_profit_raw) if (max_hold_profit_raw is not None and max_hold_profit_raw > 0) else None
+
+    # Resolve periodic risk governor (Daily / Weekly / Monthly — Desktop PeriodicRiskPeriod parity)
+    daily_pt = float(daily_pt_raw) if (daily_pt_raw is not None and daily_pt_raw > 0) else None
+    daily_sl = float(daily_sl_raw) if (daily_sl_raw is not None and daily_sl_raw > 0) else None
+    weekly_pt = float(weekly_pt_raw) if (weekly_pt_raw is not None and weekly_pt_raw > 0) else None
+    weekly_sl = float(weekly_sl_raw) if (weekly_sl_raw is not None and weekly_sl_raw > 0) else None
     monthly_pt = float(monthly_pt_raw) if (monthly_pt_raw is not None and monthly_pt_raw > 0) else None
     monthly_sl = float(monthly_sl_raw) if (monthly_sl_raw is not None and monthly_sl_raw > 0) else None
+
+    if daily_pt is not None or daily_sl is not None:
+        periodic_mode = 1
+        periodic_pt, periodic_sl = daily_pt, daily_sl
+        bar_period_keys = bar_day_keys
+    elif weekly_pt is not None or weekly_sl is not None:
+        periodic_mode = 2
+        periodic_pt, periodic_sl = weekly_pt, weekly_sl
+        bar_period_keys = bar_weeks
+    else:
+        periodic_mode = 1 if periodic_period_str == "daily" else (2 if periodic_period_str == "weekly" else 0)
+        periodic_pt, periodic_sl = monthly_pt, monthly_sl
+        bar_period_keys = bar_day_keys if periodic_mode == 1 else (bar_weeks if periodic_mode == 2 else bar_months)
 
     if _HAS_NUMBA:
         max_tr = max(64, int(np.count_nonzero(np.logical_or(long_entries, short_entries))) + 4)
@@ -901,7 +944,7 @@ def run_bar_close_backtest(
             closes,
             bar_hhmm,
             bar_day_keys,
-            bar_months,
+            bar_period_keys,
             np.asarray(long_entries, dtype=np.bool_),
             np.asarray(short_entries, dtype=np.bool_),
             np.asarray(long_exits, dtype=np.bool_),
@@ -918,10 +961,12 @@ def run_bar_close_backtest(
             float(sl_usd) if sl_usd is not None else -1.0,
             float(pt_usd) if pt_usd is not None else -1.0,
             float(trail_pct) if trail_pct is not None else -1.0,
+            float(trail_usd) if trail_usd is not None else -1.0,
             int(max_hold) if max_hold is not None else -1,
             int(max_hold_profit) if max_hold_profit is not None else -1,
-            float(monthly_pt) if monthly_pt is not None else -1.0,
-            float(monthly_sl) if monthly_sl is not None else -1.0,
+            float(periodic_pt) if periodic_pt is not None else -1.0,
+            float(periodic_sl) if periodic_sl is not None else -1.0,
+            int(periodic_mode),
             max_tr,
             int(min_entry_idx),
         )
@@ -1064,24 +1109,26 @@ def run_bar_close_backtest(
     peak_fav_price = 0.0
     pending_entry = 0  # 0 none, 1 long, -1 short (submitted on bar i-1 close, fills on bar i open)
     pending_exit_reason: Optional[str] = None
-    cur_month_key = int(bar_months[0])
-    month_realized_pnl = 0.0
-    month_locked = False
-    has_monthly_limits = (monthly_pt is not None) or (monthly_sl is not None)
+    cur_period_key = int(bar_period_keys[0])
+    period_realized_pnl = 0.0
+    period_locked = False
+    has_periodic_limits = (periodic_pt is not None) or (periodic_sl is not None)
+    periodic_pt_reason = "DailyProfitTarget_BarClose" if periodic_mode == 1 else ("WeeklyProfitTarget_BarClose" if periodic_mode == 2 else "MonthlyProfitTarget_BarClose")
+    periodic_sl_reason = "DailyStopLoss_BarClose" if periodic_mode == 1 else ("WeeklyStopLoss_BarClose" if periodic_mode == 2 else "MonthlyStopLoss_BarClose")
 
     def _record_exit(exit_bar_idx: int, raw_exit_price: float, reason: str) -> None:
-        nonlocal month_realized_pnl, month_locked
+        nonlocal period_realized_pnl, period_locked
         exit_fill = raw_exit_price - slip_price_delta if pos == 1 else raw_exit_price + slip_price_delta
         raw_points = (raw_exit_price - raw_entry_price) if pos == 1 else (raw_entry_price - raw_exit_price)
         gross_pnl = raw_points * point_val * qty
         net_pnl = gross_pnl - slip_cost_const - commission_const
 
-        if has_monthly_limits:
-            month_realized_pnl += net_pnl
-            if monthly_pt is not None and month_realized_pnl >= monthly_pt:
-                month_locked = True
-            if monthly_sl is not None and month_realized_pnl <= -monthly_sl:
-                month_locked = True
+        if has_periodic_limits:
+            period_realized_pnl += net_pnl
+            if periodic_pt is not None and period_realized_pnl >= periodic_pt:
+                period_locked = True
+            if periodic_sl is not None and period_realized_pnl <= -periodic_sl:
+                period_locked = True
 
         trades.append(
             TradeRecord(
@@ -1116,13 +1163,13 @@ def run_bar_close_backtest(
             i = int(entry_indices[e_ptr])
             e_ptr += 1
 
-            if has_monthly_limits:
-                m_key = int(bar_months[i])
-                if m_key != cur_month_key:
-                    cur_month_key = m_key
-                    month_realized_pnl = 0.0
-                    month_locked = False
-                if month_locked:
+            if has_periodic_limits:
+                p_key = int(bar_period_keys[i])
+                if p_key != cur_period_key:
+                    cur_period_key = p_key
+                    period_realized_pnl = 0.0
+                    period_locked = False
+                if period_locked:
                     i += 1
                     continue
 
@@ -1136,12 +1183,12 @@ def run_bar_close_backtest(
         o = opens[i]
         c = closes[i]
 
-        if has_monthly_limits:
-            m_key = int(bar_months[i])
-            if m_key != cur_month_key:
-                cur_month_key = m_key
-                month_realized_pnl = 0.0
-                month_locked = False
+        if has_periodic_limits:
+            p_key = int(bar_period_keys[i])
+            if p_key != cur_period_key:
+                cur_period_key = p_key
+                period_realized_pnl = 0.0
+                period_locked = False
 
         # 1. Execute market orders submitted at prior bar close on current bar Open (NT8 Calculate.OnBarClose parity)
         if pending_exit_reason is not None and pos != 0:
@@ -1152,7 +1199,7 @@ def run_bar_close_backtest(
         if pending_entry != 0 and pos == 0:
             if use_session_close and bar_hhmm[i] >= close_hhmm:
                 pending_entry = 0
-            elif month_locked:
+            elif period_locked:
                 pending_entry = 0
             else:
                 pos = pending_entry
@@ -1183,20 +1230,22 @@ def run_bar_close_backtest(
                 unrealized_pct = ((c - entry_price) / entry_price) * 100.0
                 unrealized_dollars = (c - entry_price) * point_val * qty
                 trail_dd_pct = ((peak_fav_price - c) / peak_fav_price) * 100.0 if peak_fav_price > 0 else 0.0
+                trail_dd_dollars = (peak_fav_price - c) * point_val * qty
             else:
                 if c < peak_fav_price:
                     peak_fav_price = c
                 unrealized_pct = ((entry_price - c) / entry_price) * 100.0
                 unrealized_dollars = (entry_price - c) * point_val * qty
                 trail_dd_pct = ((c - peak_fav_price) / peak_fav_price) * 100.0 if peak_fav_price > 0 else 0.0
+                trail_dd_dollars = (c - peak_fav_price) * point_val * qty
 
-            # Evaluate Monthly PT/SL, PT, SL, Trail, MaxHold, MaxHoldInProfit, and Signal Exits strictly ON BAR CLOSE
-            if has_monthly_limits and monthly_pt is not None and (month_realized_pnl + unrealized_dollars) >= monthly_pt:
-                exit_reason = "MonthlyProfitTarget_BarClose"
-                month_locked = True
-            elif has_monthly_limits and monthly_sl is not None and (month_realized_pnl + unrealized_dollars) <= -monthly_sl:
-                exit_reason = "MonthlyStopLoss_BarClose"
-                month_locked = True
+            # Evaluate Periodic PT/SL, PT, SL, Trail, MaxHold, MaxHoldInProfit, and Signal Exits strictly ON BAR CLOSE
+            if has_periodic_limits and periodic_pt is not None and (period_realized_pnl + unrealized_dollars) >= periodic_pt:
+                exit_reason = periodic_pt_reason
+                period_locked = True
+            elif has_periodic_limits and periodic_sl is not None and (period_realized_pnl + unrealized_dollars) <= -periodic_sl:
+                exit_reason = periodic_sl_reason
+                period_locked = True
             elif sl_pct is not None and unrealized_pct <= -sl_pct:
                 exit_reason = "StopLoss_BarClose"
             elif sl_usd is not None and unrealized_dollars <= -sl_usd:
@@ -1207,6 +1256,8 @@ def run_bar_close_backtest(
                 exit_reason = "ProfitTargetDollars_BarClose"
             elif trail_pct is not None and trail_dd_pct >= trail_pct:
                 exit_reason = "TrailingStop_BarClose"
+            elif trail_usd is not None and trail_dd_dollars >= trail_usd:
+                exit_reason = "TrailingStopDollars_BarClose"
             elif max_hold is not None and bars_held >= max_hold:
                 exit_reason = "MaxHoldBars_BarClose"
             elif max_hold_profit is not None and bars_held >= max_hold_profit and unrealized_dollars > 0.0:
@@ -1235,7 +1286,7 @@ def run_bar_close_backtest(
             continue
 
         # Flat on the same bar an exit filled at Open: evaluate entries on bar close
-        if pos == 0 and i < n - 1 and not month_locked:
+        if pos == 0 and i < n - 1 and not period_locked:
             if not (use_session_close and (bar_hhmm[i] >= close_hhmm or bar_day_keys[i + 1] != bar_day_keys[i])):
                 if long_entries[i]:
                     pending_entry = 1

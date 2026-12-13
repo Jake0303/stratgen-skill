@@ -135,8 +135,12 @@ class _RuleTranspiler:
             "BOLLINGERBANDMIDDLE": "BB_MID",
             "BOLLINGERBANDLOWER": "BB_LOWER",
             "DONCHIANHIGH": "DONCHIAN_HIGH",
+            "DONCHIANMID": "DONCHIAN_MID",
             "DONCHIANLOW": "DONCHIAN_LOW",
+            "HIGHEST": "DONCHIAN_HIGH",
+            "LOWEST": "DONCHIAN_LOW",
             "KELTNERUPPER": "KELTNER_UPPER",
+            "KELTNERMIDDLE": "KELTNER_MID",
             "KELTNERLOWER": "KELTNER_LOWER",
             "CHOP": "CHOPPINESSINDEX",
             "CI": "CHOPPINESSINDEX",
@@ -147,6 +151,14 @@ class _RuleTranspiler:
             "TSF": "TIMESERIESFORECAST",
             "FORECAST": "TIMESERIESFORECAST",
             "LRS": "LINEARREGRESSIONSLOPE",
+            "MACDDIF": "MACDHIST",
+            "MACDDIFF": "MACDHIST",
+            "STOCHK": "STOCH_K",
+            "STOCHD": "STOCH_D",
+            "R1": "PIVOTPOINTR1",
+            "R2": "PIVOTPOINTR2",
+            "S1": "PIVOTPOINTS1",
+            "S2": "PIVOTPOINTS2",
         }
         key = alias_map.get(key, key)
         self.used_indicators.append((key, tuple(args)))
@@ -209,6 +221,8 @@ class _RuleTranspiler:
             if key == "KELTNER_UPPER":
                 m = float(args[1]) if len(args) > 1 else 2.0
                 return f"KeltnerChannel({m:g}, {p}).Upper[0]"
+            if key == "KELTNER_MID":
+                return f"KeltnerChannel(2.0, {p}).Midline[0]"
             if key == "KELTNER_LOWER":
                 m = float(args[1]) if len(args) > 1 else 2.0
                 return f"KeltnerChannel({m:g}, {p}).Lower[0]"
@@ -222,6 +236,51 @@ class _RuleTranspiler:
                 return f"HMA({nt_src}{p})[0]"
             if key == "ZLEMA":
                 return f"ZLEMA({nt_src}{p})[0]"
+            if key == "KAMA":
+                p_k = int(args[0]) if len(args) >= 1 else 10
+                return f"KAMA({nt_src}2, {p_k}, 30)[0]"
+            if key == "PSAR":
+                st = float(args[0]) if len(args) >= 1 else 0.02
+                mx = float(args[1]) if len(args) >= 2 else 0.20
+                return f"ParabolicSAR({st:g}, {mx:g}, {st:g})[0]"
+            if key == "SUPERTREND":
+                p_st = int(args[0]) if len(args) >= 1 else 10
+                m_st = float(args[1]) if len(args) >= 2 else 3.0
+                return f"((Close[0] >= ((High[0] + Low[0]) * 0.5 - {m_st:g} * ATR({p_st})[0])) ? ((High[0] + Low[0]) * 0.5 - {m_st:g} * ATR({p_st})[0]) : ((High[0] + Low[0]) * 0.5 + {m_st:g} * ATR({p_st})[0]))"
+            if key == "CCI":
+                return f"CCI({p})[0]"
+            if key == "MFI":
+                p_m = int(args[0]) if len(args) >= 1 else 14
+                return f"MFI({p_m})[0]"
+            if key == "ADX":
+                p_a = int(args[0]) if len(args) >= 1 else 14
+                return f"ADX({p_a})[0]"
+            if key == "HURST":
+                return f"((MAX(High, {p})[0] > MIN(Low, {p})[0] && ATR({p})[0] > 1e-9) ? ((Math.Log(MAX(High, {p})[0] - MIN(Low, {p})[0]) - Math.Log(ATR({p})[0])) / Math.Log({p})) : 0.5)"
+            if key in ("VWAPUPPERSTDDEV", "VWAPUPPERSTDDEV1", "VWAPUPPERSTDDEV2", "VWAPUPPERSTDDEV3"):
+                m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
+                return f"(CalcSessionVWAP(Typical) + {m_v:g} * StdDev(20)[0])"
+            if key in ("VWAPLOWERSTDDEV", "VWAPLOWERSTDDEV1", "VWAPLOWERSTDDEV2", "VWAPLOWERSTDDEV3"):
+                m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
+                return f"(CalcSessionVWAP(Typical) - {m_v:g} * StdDev(20)[0])"
+            if key in ("PIVOTPOINT", "FIBPIVOTPOINT"):
+                return "((High[0] + Low[0] + Close[0]) / 3.0)"
+            if key == "PIVOTPOINTR1":
+                return "(2.0 * ((High[0] + Low[0] + Close[0]) / 3.0) - Low[0])"
+            if key == "PIVOTPOINTR2":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) + (High[0] - Low[0]))"
+            if key == "PIVOTPOINTS1":
+                return "(2.0 * ((High[0] + Low[0] + Close[0]) / 3.0) - High[0])"
+            if key == "PIVOTPOINTS2":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) - (High[0] - Low[0]))"
+            if key == "FIBR1":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) + 0.382 * (High[0] - Low[0]))"
+            if key == "FIBR2":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) + 0.618 * (High[0] - Low[0]))"
+            if key == "FIBS1":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) - 0.382 * (High[0] - Low[0]))"
+            if key == "FIBS2":
+                return "(((High[0] + Low[0] + Close[0]) / 3.0) - 0.618 * (High[0] - Low[0]))"
             if key == "RSI":
                 p_r = int(args[0]) if len(args) >= 1 else 14
                 return f"RSI({nt_src}{p_r}, 1)[0]"
@@ -230,12 +289,27 @@ class _RuleTranspiler:
                 s = int(args[1]) if len(args) > 1 else 26
                 sig = int(args[2]) if len(args) > 2 else 9
                 return f"MACD({nt_src}{f}, {s}, {sig})[0]"
+            if key == "MACDSIGNAL":
+                f = int(args[0]) if len(args) > 0 else 12
+                s = int(args[1]) if len(args) > 1 else 26
+                sig = int(args[2]) if len(args) > 2 else 9
+                return f"MACD({nt_src}{f}, {s}, {sig}).Avg[0]"
+            if key == "MACDHIST":
+                f = int(args[0]) if len(args) > 0 else 12
+                s = int(args[1]) if len(args) > 1 else 26
+                sig = int(args[2]) if len(args) > 2 else 9
+                return f"MACD({nt_src}{f}, {s}, {sig}).Diff[0]"
             if key == "MOM":
                 return f"Momentum({nt_src}{p})[0]"
             if key == "ROC":
                 return f"ROC({nt_src}{p})[0]"
             if key == "STOCH_K":
-                return f"StochasticsFast(3, {p}).K[0]"
+                p_s = int(args[0]) if len(args) >= 1 else 14
+                return f"StochasticsFast(3, {p_s}).K[0]"
+            if key == "STOCH_D":
+                p_s = int(args[0]) if len(args) >= 1 else 14
+                sm_s = int(args[1]) if len(args) >= 2 else 3
+                return f"StochasticsFast({sm_s}, {p_s}).D[0]"
             if key == "ATR":
                 return f"ATR({p})[0]"
             if key == "ZSCORE":
@@ -251,8 +325,26 @@ class _RuleTranspiler:
                 return f"Bollinger({nt_src}{m}, {p}).Lower[0]"
             if key == "DONCHIAN_HIGH":
                 return f"MAX(High, {p})[1]"
+            if key == "DONCHIAN_MID":
+                return f"(0.5 * (MAX(High, {p})[1] + MIN(Low, {p})[1]))"
             if key == "DONCHIAN_LOW":
                 return f"MIN(Low, {p})[1]"
+            if key == "GAPUP":
+                pct = float(args[0]) if args else 0.5
+                thr = pct / 100.0 if pct > 0.05 else 0.005
+                return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Open[0] - Close[1]) / Close[1]) >= {thr:g}) ? 1.0 : 0.0)"
+            if key == "GAPDOWN":
+                pct = float(args[0]) if args else 0.5
+                thr = pct / 100.0 if pct > 0.05 else 0.005
+                return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Close[1] - Open[0]) / Close[1]) >= {thr:g}) ? 1.0 : 0.0)"
+            if key == "CONSECUTIVEHIGHERCLOSES":
+                bars_k = max(1, int(args[0]) if args else 3)
+                conds = " && ".join(f"(Close[{j}] > Close[{j + 1}])" for j in range(bars_k))
+                return f"((CurrentBar >= {bars_k} && {conds}) ? 1.0 : 0.0)"
+            if key == "CONSECUTIVELOWERCLOSES":
+                bars_k = max(1, int(args[0]) if args else 3)
+                conds = " && ".join(f"(Close[{j}] < Close[{j + 1}])" for j in range(bars_k))
+                return f"((CurrentBar >= {bars_k} && {conds}) ? 1.0 : 0.0)"
             raise ValueError(f"Unsupported indicator for NinjaTrader 8: {name}")
 
         if self.target == "quantconnect":
@@ -288,6 +380,8 @@ class _RuleTranspiler:
         if key == "KELTNER_UPPER":
             m = float(args[1]) if len(args) > 1 else 2.0
             return f"(Average((High + Low + Close) / 3, {p}) + {m:g} * Average(High - Low, {p}))"
+        if key == "KELTNER_MID":
+            return f"Average((High + Low + Close) / 3, {p})"
         if key == "KELTNER_LOWER":
             m = float(args[1]) if len(args) > 1 else 2.0
             return f"(Average((High + Low + Close) / 3, {p}) - {m:g} * Average(High - Low, {p}))"
@@ -304,6 +398,51 @@ class _RuleTranspiler:
         if key == "ZLEMA":
             lag = max(1, (p - 1) // 2)
             return f"XAverage({el_src} + ({el_src} - {el_src}[{lag}]), {p})"
+        if key == "KAMA":
+            p_k = int(args[0]) if len(args) >= 1 else 10
+            return f"AdaptiveMovAvg({el_src}, {p_k}, 2, 30)"
+        if key == "PSAR":
+            st = float(args[0]) if len(args) >= 1 else 0.02
+            mx = float(args[1]) if len(args) >= 2 else 0.20
+            return f"ParabolicSAR({st:g}, {mx:g})"
+        if key == "SUPERTREND":
+            p_st = int(args[0]) if len(args) >= 1 else 10
+            m_st = float(args[1]) if len(args) >= 2 else 3.0
+            return f"Iff(Close >= ((High + Low) / 2 - {m_st:g} * AvgTrueRange({p_st})), (High + Low) / 2 - {m_st:g} * AvgTrueRange({p_st}), (High + Low) / 2 + {m_st:g} * AvgTrueRange({p_st}))"
+        if key == "CCI":
+            return f"CCI({p})"
+        if key == "MFI":
+            p_m = int(args[0]) if len(args) >= 1 else 14
+            return f"MoneyFlow({p_m})"
+        if key == "ADX":
+            p_a = int(args[0]) if len(args) >= 1 else 14
+            return f"ADX({p_a})"
+        if key == "HURST":
+            return f"Iff(Highest(High, {p}) > Lowest(Low, {p}) and AvgTrueRange({p}) > 0.0001, (Log(Highest(High, {p}) - Lowest(Low, {p})) - Log(AvgTrueRange({p}))) / Log({p}), 0.5)"
+        if key in ("VWAPUPPERSTDDEV", "VWAPUPPERSTDDEV1", "VWAPUPPERSTDDEV2", "VWAPUPPERSTDDEV3"):
+            m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
+            return f"(VWAP + {m_v:g} * StdDev(Close, 20, 1))"
+        if key in ("VWAPLOWERSTDDEV", "VWAPLOWERSTDDEV1", "VWAPLOWERSTDDEV2", "VWAPLOWERSTDDEV3"):
+            m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
+            return f"(VWAP - {m_v:g} * StdDev(Close, 20, 1))"
+        if key in ("PIVOTPOINT", "FIBPIVOTPOINT"):
+            return "((High + Low + Close) / 3)"
+        if key == "PIVOTPOINTR1":
+            return "(2 * ((High + Low + Close) / 3) - Low)"
+        if key == "PIVOTPOINTR2":
+            return "(((High + Low + Close) / 3) + (High - Low))"
+        if key == "PIVOTPOINTS1":
+            return "(2 * ((High + Low + Close) / 3) - High)"
+        if key == "PIVOTPOINTS2":
+            return "(((High + Low + Close) / 3) - (High - Low))"
+        if key == "FIBR1":
+            return "(((High + Low + Close) / 3) + 0.382 * (High - Low))"
+        if key == "FIBR2":
+            return "(((High + Low + Close) / 3) + 0.618 * (High - Low))"
+        if key == "FIBS1":
+            return "(((High + Low + Close) / 3) - 0.382 * (High - Low))"
+        if key == "FIBS2":
+            return "(((High + Low + Close) / 3) - 0.618 * (High - Low))"
         if key == "RSI":
             p_r = int(args[0]) if len(args) >= 1 else 14
             return f"RSI({el_src}, {p_r})"
@@ -311,12 +450,27 @@ class _RuleTranspiler:
             f = int(args[0]) if len(args) > 0 else 12
             s = int(args[1]) if len(args) > 1 else 26
             return f"MACD({el_src}, {f}, {s})"
+        if key == "MACDSIGNAL":
+            f = int(args[0]) if len(args) > 0 else 12
+            s = int(args[1]) if len(args) > 1 else 26
+            sig = int(args[2]) if len(args) > 2 else 9
+            return f"XAverage(MACD({el_src}, {f}, {s}), {sig})"
+        if key == "MACDHIST":
+            f = int(args[0]) if len(args) > 0 else 12
+            s = int(args[1]) if len(args) > 1 else 26
+            sig = int(args[2]) if len(args) > 2 else 9
+            return f"MACDDiff({el_src}, {f}, {s}, {sig})"
         if key == "MOM":
             return f"Momentum({el_src}, {p})"
         if key == "ROC":
             return f"RateOfChange({el_src}, {p})"
         if key == "STOCH_K":
-            return f"FastK({p})"
+            p_s = int(args[0]) if len(args) >= 1 else 14
+            return f"FastK({p_s})"
+        if key == "STOCH_D":
+            p_s = int(args[0]) if len(args) >= 1 else 14
+            sm_s = int(args[1]) if len(args) >= 2 else 3
+            return f"Average(FastK({p_s}), {sm_s})"
         if key == "ATR":
             return f"AvgTrueRange({p})"
         if key == "ZSCORE":
@@ -331,8 +485,26 @@ class _RuleTranspiler:
             return f"BollingerBand({el_src}, {p}, -{m})"
         if key == "DONCHIAN_HIGH":
             return f"Highest(High, {p})[1]"
+        if key == "DONCHIAN_MID":
+            return f"(0.5 * (Highest(High, {p})[1] + Lowest(Low, {p})[1]))"
         if key == "DONCHIAN_LOW":
             return f"Lowest(Low, {p})[1]"
+        if key == "GAPUP":
+            pct = float(args[0]) if args else 0.5
+            thr = pct / 100.0 if pct > 0.05 else 0.005
+            return f"Iff(Close[1] > 0 and ((Open - Close[1]) / Close[1]) >= {thr:g}, 1, 0)"
+        if key == "GAPDOWN":
+            pct = float(args[0]) if args else 0.5
+            thr = pct / 100.0 if pct > 0.05 else 0.005
+            return f"Iff(Close[1] > 0 and ((Close[1] - Open) / Close[1]) >= {thr:g}, 1, 0)"
+        if key == "CONSECUTIVEHIGHERCLOSES":
+            bars_k = max(1, int(args[0]) if args else 3)
+            conds = " and ".join(f"(Close[{j}] > Close[{j + 1}])" for j in range(bars_k))
+            return f"Iff({conds}, 1, 0)"
+        if key == "CONSECUTIVELOWERCLOSES":
+            bars_k = max(1, int(args[0]) if args else 3)
+            conds = " and ".join(f"(Close[{j}] < Close[{j + 1}])" for j in range(bars_k))
+            return f"Iff({conds}, 1, 0)"
         raise ValueError(f"Unsupported indicator for {self.target}: {name}")
 
     def _emit(self, node: ast.AST) -> str:

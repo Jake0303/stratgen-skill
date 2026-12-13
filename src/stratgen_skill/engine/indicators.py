@@ -17,27 +17,42 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "WMA", "params": ["period"], "default": [20], "description": "Weighted Moving Average"},
         {"name": "HMA", "params": ["period"], "default": [20], "description": "Hull Moving Average"},
         {"name": "ZLEMA", "params": ["period"], "default": [20], "description": "Zero-Lag EMA (NT8 parity)"},
+        {"name": "KAMA", "params": ["period"], "default": [10], "description": "Kaufman Adaptive Moving Average (fast=2, slow=30, NT8/Desktop parity)"},
     ],
     "BandsAndChannels": [
         {"name": "BB_UPPER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Upper Band"},
         {"name": "BB_MID", "params": ["period"], "default": [20], "description": "Bollinger Middle Band"},
         {"name": "BB_LOWER", "params": ["period", "mult"], "default": [20, 2.0], "description": "Bollinger Lower Band"},
         {"name": "KeltnerUpper", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Upper (SMA(Typical) + mult * SMA(High - Low), NT8/Desktop parity)"},
+        {"name": "KeltnerMiddle", "params": ["period"], "default": [20], "description": "Keltner Channel Middle (SMA(Typical))"},
         {"name": "KeltnerLower", "params": ["period", "mult"], "default": [20, 2.0], "description": "Keltner Channel Lower (SMA(Typical) - mult * SMA(High - Low), NT8/Desktop parity)"},
         {"name": "DONCHIAN_HIGH", "params": ["period"], "default": [20], "description": "Donchian Channel High (prior N bars)"},
+        {"name": "DONCHIAN_MID", "params": ["period"], "default": [20], "description": "Donchian Channel Midline"},
         {"name": "DONCHIAN_LOW", "params": ["period"], "default": [20], "description": "Donchian Channel Low (prior N bars)"},
+        {"name": "VWAPUpperStdDev", "params": ["mult"], "default": [1.0], "description": "Session VWAP + mult * StdDev(Close, 20) (Desktop parity)"},
+        {"name": "VWAPLowerStdDev", "params": ["mult"], "default": [1.0], "description": "Session VWAP - mult * StdDev(Close, 20) (Desktop parity)"},
+        {"name": "PivotPoint", "params": [], "default": [], "description": "Floor Pivot Point (H+L+C)/3 plus R1/R2/S1/S2 and FibR1/FibR2/FibS1/FibS2"},
     ],
     "Oscillators": [
         {"name": "RSI", "params": ["period"], "default": [14], "description": "Relative Strength Index"},
         {"name": "MACD", "params": ["fast", "slow", "signal"], "default": [12, 26, 9], "description": "MACD Line"},
+        {"name": "MACDSignal", "params": ["fast", "slow", "signal"], "default": [12, 26, 9], "description": "MACD Signal Line (EMA of MACD)"},
+        {"name": "MACDHist", "params": ["fast", "slow", "signal"], "default": [12, 26, 9], "description": "MACD Histogram (MACD - MACDSignal)"},
         {"name": "MOM", "params": ["period"], "default": [10], "description": "Momentum (Close - Close[N])"},
         {"name": "ROC", "params": ["period"], "default": [10], "description": "Rate of Change (%)"},
         {"name": "STOCH_K", "params": ["period"], "default": [14], "description": "Fast Stochastic %K"},
+        {"name": "STOCH_D", "params": ["period", "smooth"], "default": [14, 3], "description": "Stochastic %D (SMA of %K)"},
+        {"name": "CCI", "params": ["period"], "default": [20], "description": "Commodity Channel Index (Lambert/NT8 parity)"},
+        {"name": "MFI", "params": ["period"], "default": [14], "description": "Money Flow Index (0-100 volume-weighted RSI)"},
     ],
     "MeanReversionAndVolatility": [
         {"name": "ZSCORE", "params": ["period"], "default": [20], "description": "Rolling Z-Score (Price - Mean) / StdDev"},
         {"name": "ATR", "params": ["period"], "default": [14], "description": "Average True Range"},
         {"name": "ChoppinessIndex", "params": ["period"], "default": [14], "description": "Choppiness Index (0-100: low = trending, high = choppy/sideways)"},
+        {"name": "ADX", "params": ["period"], "default": [14], "description": "Average Directional Index (trend strength 0-100)"},
+        {"name": "PSAR", "params": ["step", "max_af"], "default": [0.02, 0.20], "description": "Parabolic SAR stop-and-reverse trend level (Desktop parity)"},
+        {"name": "SuperTrend", "params": ["period", "mult"], "default": [10, 3.0], "description": "ATR-based SuperTrend trailing trend level (Desktop parity)"},
+        {"name": "Hurst", "params": ["period"], "default": [20], "description": "Hurst Exponent (>0.5 trending, <0.5 mean-reverting, Desktop parity)"},
     ],
     "VolumeAndFlow": [
         {"name": "VWAP", "params": [], "default": [], "description": "Intraday Session Volume-Weighted Average Price (resets daily; optional price source or rolling period)"},
@@ -47,6 +62,12 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "LinearRegression", "params": ["period"], "default": [14], "description": "Ordinary Least Squares Linear Regression endpoint (StratGenV3/NT8 LinReg parity)"},
         {"name": "TimeSeriesForecast", "params": ["period", "forecast"], "default": [14, 1], "description": "Time Series Forecast (OLS Linear Regression projected N bars forward; StratGenV3/NT8 TSF parity)"},
         {"name": "LinearRegressionSlope", "params": ["period"], "default": [14], "description": "Ordinary Least Squares Linear Regression Slope (StratGenV3 LRS parity)"},
+    ],
+    "PriceActionAndPatterns": [
+        {"name": "GapUp", "params": ["pct"], "default": [0.5], "description": "Opening gap up >= pct% vs prior Close (returns 1.0/0.0)"},
+        {"name": "GapDown", "params": ["pct"], "default": [0.5], "description": "Opening gap down >= pct% vs prior Close (returns 1.0/0.0)"},
+        {"name": "ConsecutiveHigherCloses", "params": ["bars"], "default": [3], "description": "N consecutive higher closes (returns 1.0/0.0)"},
+        {"name": "ConsecutiveLowerCloses", "params": ["bars"], "default": [3], "description": "N consecutive lower closes (returns 1.0/0.0)"},
     ],
 }
 
@@ -305,6 +326,317 @@ def time_series_forecast(series: np.ndarray, period: int = 14, forecast: int = 1
     return mean_y + slope * (((p - 1.0) / 2.0) + float(f))
 
 
+def kama(series: np.ndarray, period: int = 10, fast: int = 2, slow: int = 30) -> np.ndarray:
+    """StratGenV3 Desktop / NinjaTrader 8 KAMA(fast=2, period=p, slow=30)."""
+    src = np.asarray(series, dtype=np.float64)
+    n = len(src)
+    out = np.empty(n, dtype=np.float64)
+    if n == 0:
+        return out
+    p = max(1, int(period))
+    fast_cf = 2.0 / (max(1, int(fast)) + 1.0)
+    slow_cf = 2.0 / (max(2, int(slow)) + 1.0)
+    diff_cf = fast_cf - slow_cf
+    diffs = np.zeros(n, dtype=np.float64)
+    if n > 1:
+        diffs[1:] = np.abs(src[1:] - src[:-1])
+    noise = 0.0
+    for i in range(n):
+        if i > 0:
+            noise += diffs[i]
+        if i > p:
+            noise -= diffs[i - p]
+        if i < p:
+            out[i] = src[i]
+        else:
+            sig = abs(src[i] - src[i - p])
+            er = (sig / noise) if noise > 1e-12 else 0.0
+            sc = er * diff_cf + slow_cf
+            sc *= sc
+            prev = out[i - 1]
+            out[i] = prev + sc * (src[i] - prev)
+    return out
+
+
+def psar(high: np.ndarray, low: np.ndarray, step: float = 0.02, max_af: float = 0.20) -> np.ndarray:
+    """StratGenV3 Desktop Parabolic SAR."""
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    n = len(h)
+    sar_arr = np.zeros(n, dtype=np.float64)
+    if n == 0:
+        return sar_arr
+    af_step = max(1e-4, float(step))
+    af_max = max(af_step, float(max_af))
+    is_up = True
+    af = af_step
+    ep = h[0]
+    sar = l[0]
+    sar_arr[0] = sar
+    for i in range(1, n):
+        sar = sar + af * (ep - sar)
+        if is_up:
+            if i >= 2:
+                sar = min(sar, l[i - 1], l[i - 2])
+            else:
+                sar = min(sar, l[i - 1])
+            if l[i] < sar:
+                is_up = False
+                sar = ep
+                ep = l[i]
+                af = af_step
+            elif h[i] > ep:
+                ep = h[i]
+                af = min(af_max, af + af_step)
+        else:
+            if i >= 2:
+                sar = max(sar, h[i - 1], h[i - 2])
+            else:
+                sar = max(sar, h[i - 1])
+            if h[i] > sar:
+                is_up = True
+                sar = ep
+                ep = h[i]
+                af = af_step
+            elif l[i] < ep:
+                ep = l[i]
+                af = min(af_max, af + af_step)
+        sar_arr[i] = sar
+    return sar_arr
+
+
+def supertrend(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 10, mult: float = 3.0) -> np.ndarray:
+    """StratGenV3 Desktop SuperTrend (ATR-based trailing trend level)."""
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    c = np.asarray(close, dtype=np.float64)
+    n = len(c)
+    out = np.zeros(n, dtype=np.float64)
+    if n == 0:
+        return out
+    p = max(1, int(period))
+    m = float(mult) if float(mult) > 0.0 else 3.0
+    atr_vals = np.nan_to_num(atr(h, l, c, p), nan=0.0)
+    prev_upper = 0.0
+    prev_lower = 0.0
+    is_up = True
+    for i in range(n):
+        mid = 0.5 * (h[i] + l[i])
+        basic_upper = mid + m * atr_vals[i]
+        basic_lower = mid - m * atr_vals[i]
+        final_upper = basic_upper if (i == 0 or basic_upper < prev_upper or c[i - 1] > prev_upper) else prev_upper
+        final_lower = basic_lower if (i == 0 or basic_lower > prev_lower or c[i - 1] < prev_lower) else prev_lower
+        if i > 0:
+            if is_up and c[i] < final_lower:
+                is_up = False
+            elif not is_up and c[i] > final_upper:
+                is_up = True
+        out[i] = final_lower if is_up else final_upper
+        prev_upper = final_upper
+        prev_lower = final_lower
+    return out
+
+
+def cci(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20) -> np.ndarray:
+    """Standard Lambert CCI matching StratGenV3 Desktop / NT8 CCI(period)."""
+    p = max(2, int(period))
+    tp = pd.Series((np.asarray(high, dtype=np.float64) + np.asarray(low, dtype=np.float64) + np.asarray(close, dtype=np.float64)) / 3.0)
+    mean_tp = tp.rolling(p, min_periods=p).mean()
+    mad = tp.rolling(p, min_periods=p).apply(lambda x: float(np.mean(np.abs(x - np.mean(x)))), raw=True)
+    denom = (0.015 * mad).replace(0.0, np.nan)
+    return ((tp - mean_tp) / denom).fillna(0.0).to_numpy(dtype=np.float64)
+
+
+def mfi(high: np.ndarray, low: np.ndarray, close: np.ndarray, volume: np.ndarray, period: int = 14) -> np.ndarray:
+    """Money Flow Index (0-100) matching StratGenV3 Desktop MFI(period)."""
+    p = max(2, int(period))
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    c = np.asarray(close, dtype=np.float64)
+    v = np.asarray(volume, dtype=np.float64)
+    n = len(c)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    tp = (h + l + c) / 3.0
+    vol_eff = v if np.any(v > 0.0) else np.ones(n, dtype=np.float64)
+    mf = tp * vol_eff
+    diff = np.diff(tp, prepend=tp[0])
+    pos = np.where(diff > 0.0, mf, 0.0)
+    neg = np.where(diff < 0.0, mf, 0.0)
+    pos_sum = pd.Series(pos).rolling(p, min_periods=p).sum()
+    neg_sum = pd.Series(neg).rolling(p, min_periods=p).sum()
+    ratio = pos_sum / neg_sum.replace(0.0, np.nan)
+    out = 100.0 - (100.0 / (1.0 + ratio))
+    out = out.where(neg_sum > 0.0, np.where(pos_sum > 0.0, 100.0, 50.0))
+    return out.fillna(50.0).to_numpy(dtype=np.float64)
+
+
+def adx(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) -> np.ndarray:
+    """Wilder ADX (0-100) matching StratGenV3 Desktop ADX(period)."""
+    p = max(2, int(period))
+    h = pd.Series(high, dtype=np.float64)
+    l = pd.Series(low, dtype=np.float64)
+    c = pd.Series(close, dtype=np.float64)
+    up_move = h.diff()
+    down_move = -l.diff()
+    plus_dm = np.where((up_move > down_move) & (up_move > 0.0), up_move, 0.0)
+    minus_dm = np.where((down_move > up_move) & (down_move > 0.0), down_move, 0.0)
+    prev_c = c.shift(1)
+    tr = pd.concat([(h - l), (h - prev_c).abs(), (l - prev_c).abs()], axis=1).max(axis=1)
+    atr_w = tr.ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean().replace(0.0, np.nan)
+    plus_di = 100.0 * pd.Series(plus_dm).ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean() / atr_w
+    minus_di = 100.0 * pd.Series(minus_dm).ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean() / atr_w
+    dx = (100.0 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0.0, np.nan)).fillna(0.0)
+    return dx.ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean().fillna(25.0).to_numpy(dtype=np.float64)
+
+
+def macd_signal(series: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -> np.ndarray:
+    """MACD Signal line: EMA(MACD(fast, slow), signal)."""
+    m = macd(series, fast, slow, signal)
+    return pd.Series(m).ewm(span=max(1, int(signal)), adjust=False, min_periods=1).mean().to_numpy(dtype=np.float64)
+
+
+def macd_hist(series: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -> np.ndarray:
+    """MACD Histogram: MACD - MACDSignal."""
+    m = macd(series, fast, slow, signal)
+    s = pd.Series(m).ewm(span=max(1, int(signal)), adjust=False, min_periods=1).mean().to_numpy(dtype=np.float64)
+    return m - s
+
+
+def stoch_d(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14, smooth: int = 3) -> np.ndarray:
+    """Stochastic %D: SMA(STOCH_K(period), smooth)."""
+    k = stoch_k(high, low, close, period)
+    return pd.Series(k).rolling(max(1, int(smooth)), min_periods=1).mean().to_numpy(dtype=np.float64)
+
+
+def vwap_stddev_band(
+    dates: pd.Series,
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    volume: np.ndarray,
+    mult: float = 1.0,
+    upper: bool = True,
+    std_period: int = 20,
+) -> np.ndarray:
+    """StratGenV3 Desktop VWAP +/- mult * StdDev(Close, 20)."""
+    base = vwap(dates, high, low, close, volume)
+    std = pd.Series(close, dtype=np.float64).rolling(max(2, int(std_period)), min_periods=2).std(ddof=0).fillna(0.0).to_numpy(dtype=np.float64)
+    m = float(mult)
+    return (base + m * std) if upper else (base - m * std)
+
+
+def pivot_level(high: np.ndarray, low: np.ndarray, close: np.ndarray, kind: str = "PP") -> np.ndarray:
+    """StratGenV3 Desktop Floor & Fibonacci Pivot Levels."""
+    h = np.asarray(high, dtype=np.float64)
+    l = np.asarray(low, dtype=np.float64)
+    c = np.asarray(close, dtype=np.float64)
+    pp = (h + l + c) / 3.0
+    rng = h - l
+    k = kind.upper()
+    if k == "R1":
+        return 2.0 * pp - l
+    if k == "R2":
+        return pp + rng
+    if k == "S1":
+        return 2.0 * pp - h
+    if k == "S2":
+        return pp - rng
+    if k == "FIBR1":
+        return pp + 0.382 * rng
+    if k == "FIBR2":
+        return pp + 0.618 * rng
+    if k == "FIBS1":
+        return pp - 0.382 * rng
+    if k == "FIBS2":
+        return pp - 0.618 * rng
+    return pp
+
+
+def hurst_exponent(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 20) -> np.ndarray:
+    """StratGenV3 Desktop Hurst Exponent: (log(HH - LL) - log(SMA(TR, p))) / log(p)."""
+    p = max(2, int(period))
+    h = pd.Series(high, dtype=np.float64)
+    l = pd.Series(low, dtype=np.float64)
+    c = pd.Series(close, dtype=np.float64)
+    prev_c = c.shift(1)
+    tr = pd.concat([(h - l), (h - prev_c).abs(), (l - prev_c).abs()], axis=1).max(axis=1)
+    tr.iloc[0] = h.iloc[0] - l.iloc[0] if len(h) > 0 else 0.0
+    afatr = tr.rolling(p, min_periods=p).mean()
+    rng = h.rolling(p, min_periods=p).max() - l.rolling(p, min_periods=p).min()
+    valid = (rng > 0.0) & (afatr > 0.0)
+    out = np.full(len(c), 0.5, dtype=np.float64)
+    log_p = float(np.log(p))
+    if log_p > 1e-12:
+        vals = np.where(valid, (np.log(np.where(valid, rng, 1.0)) - np.log(np.where(valid, afatr, 1.0))) / log_p, 0.5)
+        out = np.where(np.isfinite(vals), vals, 0.5)
+        if p < len(out):
+            out[:p] = 0.5
+        else:
+            out[:] = 0.5
+    return out
+
+
+def gap_up(open_a: np.ndarray, close_a: np.ndarray, pct: float = 0.5) -> np.ndarray:
+    """Opening gap up >= pct% vs prior Close (Desktop parity: returns 1.0/0.0)."""
+    o = np.asarray(open_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    out = np.zeros(n, dtype=np.float64)
+    thresh = (float(pct) / 100.0) if float(pct) > 0.05 else 0.005
+    if n > 2:
+        prev_c = np.maximum(1e-6, c[:-1])
+        hit = ((o[1:] - c[:-1]) / prev_c) >= thresh
+        out[1:] = np.where(hit, 1.0, 0.0)
+        out[1] = 0.0  # Desktop starts at i >= 2
+    return out
+
+
+def gap_down(open_a: np.ndarray, close_a: np.ndarray, pct: float = 0.5) -> np.ndarray:
+    """Opening gap down >= pct% vs prior Close (Desktop parity: returns 1.0/0.0)."""
+    o = np.asarray(open_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    out = np.zeros(n, dtype=np.float64)
+    thresh = (float(pct) / 100.0) if float(pct) > 0.05 else 0.005
+    if n > 2:
+        prev_c = np.maximum(1e-6, c[:-1])
+        hit = ((c[:-1] - o[1:]) / prev_c) >= thresh
+        out[1:] = np.where(hit, 1.0, 0.0)
+        out[1] = 0.0
+    return out
+
+
+def consecutive_higher_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
+    """StratGenV3 Desktop ConsecutiveHigherCloses(N) (returns 1.0/0.0)."""
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    k = max(1, int(bars))
+    out = np.zeros(n, dtype=np.float64)
+    if n <= k:
+        return out
+    up = np.zeros(n, dtype=np.int64)
+    up[1:] = (c[1:] > c[:-1]).astype(np.int64)
+    streak = pd.Series(up).rolling(k, min_periods=k).sum().to_numpy(dtype=np.float64)
+    out[k:] = np.where(streak[k:] >= k, 1.0, 0.0)
+    return out
+
+
+def consecutive_lower_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
+    """StratGenV3 Desktop ConsecutiveLowerCloses(N) (returns 1.0/0.0)."""
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    k = max(1, int(bars))
+    out = np.zeros(n, dtype=np.float64)
+    if n <= k:
+        return out
+    dn = np.zeros(n, dtype=np.int64)
+    dn[1:] = (c[1:] < c[:-1]).astype(np.int64)
+    streak = pd.Series(dn).rolling(k, min_periods=k).sum().to_numpy(dtype=np.float64)
+    out[k:] = np.where(streak[k:] >= k, 1.0, 0.0)
+    return out
+
+
 def _resolve_series_and_params(default_series: np.ndarray, args: tuple) -> tuple[np.ndarray, list]:
     """Allow optional price-series array as first or last arg: e.g. RSI(14), RSI(Low, 14), RSI(14, Low)."""
     if not args:
@@ -365,6 +697,19 @@ def mirror_rule_to_short(expr: Optional[str], preserve_price_source: bool = Fals
         ("BB_UPPER", "BB_LOWER"),
         ("DonchianHigh", "DonchianLow"),
         ("DONCHIAN_HIGH", "DONCHIAN_LOW"),
+        ("Highest", "Lowest"),
+        ("VWAPUpperStdDev1", "VWAPLowerStdDev1"),
+        ("VWAPUpperStdDev2", "VWAPLowerStdDev2"),
+        ("VWAPUpperStdDev3", "VWAPLowerStdDev3"),
+        ("VWAPUpperStdDev", "VWAPLowerStdDev"),
+        ("PivotPointR1", "PivotPointS1"),
+        ("PivotPointR2", "PivotPointS2"),
+        ("FibR1", "FibS1"),
+        ("FibR2", "FibS2"),
+        ("R1", "S1"),
+        ("R2", "S2"),
+        ("GapUp", "GapDown"),
+        ("ConsecutiveHigherCloses", "ConsecutiveLowerCloses"),
         ("CrossAbove", "CrossBelow"),
     ]
     if not preserve_price_source:
@@ -525,6 +870,20 @@ def evaluate_rule(
         sig = int(params[2]) if len(params) >= 3 else 9
         return macd(ser, f, s, sig)
 
+    def _call_macd_signal(*args: Any) -> np.ndarray:
+        ser, params = _resolve_series_and_params(close_a, args)
+        f = int(params[0]) if len(params) >= 1 else 12
+        s = int(params[1]) if len(params) >= 2 else 26
+        sig = int(params[2]) if len(params) >= 3 else 9
+        return macd_signal(ser, f, s, sig)
+
+    def _call_macd_hist(*args: Any) -> np.ndarray:
+        ser, params = _resolve_series_and_params(close_a, args)
+        f = int(params[0]) if len(params) >= 1 else 12
+        s = int(params[1]) if len(params) >= 2 else 26
+        sig = int(params[2]) if len(params) >= 3 else 9
+        return macd_hist(ser, f, s, sig)
+
     def _call_vwap(*args: Any) -> np.ndarray:
         px = None
         period = None
@@ -569,14 +928,38 @@ def evaluate_rule(
         "CrossAbove": lambda a, b: cross_above(a, b, n_bars),
         "CrossBelow": lambda a, b: cross_below(a, b, n_bars),
         "KeltnerUpper": lambda p=20, m=2.0: keltner_upper(high_a, low_a, close_a, p, m),
+        "KeltnerMiddle": lambda p=20: sma(typical_a, p),
         "KeltnerLower": lambda p=20, m=2.0: keltner_lower(high_a, low_a, close_a, p, m),
         "KELTNER_UPPER": lambda p=20, m=2.0: keltner_upper(high_a, low_a, close_a, p, m),
+        "KELTNER_MID": lambda p=20: sma(typical_a, p),
         "KELTNER_LOWER": lambda p=20, m=2.0: keltner_lower(high_a, low_a, close_a, p, m),
         "ChoppinessIndex": lambda p=14: choppiness_index(high_a, low_a, close_a, p),
         "CHOPPINESSINDEX": lambda p=14: choppiness_index(high_a, low_a, close_a, p),
         "CHOP": lambda p=14: choppiness_index(high_a, low_a, close_a, p),
         "VWAP": _call_vwap,
         "SESSION_VWAP": _call_vwap,
+        "VWAPUpperStdDev": lambda m=1.0: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, m, True),
+        "VWAPLowerStdDev": lambda m=1.0: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, m, False),
+        "VWAPUpperStdDev1": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 1.0, True),
+        "VWAPUpperStdDev2": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 2.0, True),
+        "VWAPUpperStdDev3": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 3.0, True),
+        "VWAPLowerStdDev1": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 1.0, False),
+        "VWAPLowerStdDev2": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 2.0, False),
+        "VWAPLowerStdDev3": lambda: vwap_stddev_band(dates_s, high_a, low_a, close_a, vol_a, 3.0, False),
+        "PivotPoint": lambda: pivot_level(high_a, low_a, close_a, "PP"),
+        "PivotPointR1": lambda: pivot_level(high_a, low_a, close_a, "R1"),
+        "PivotPointR2": lambda: pivot_level(high_a, low_a, close_a, "R2"),
+        "PivotPointS1": lambda: pivot_level(high_a, low_a, close_a, "S1"),
+        "PivotPointS2": lambda: pivot_level(high_a, low_a, close_a, "S2"),
+        "R1": lambda: pivot_level(high_a, low_a, close_a, "R1"),
+        "R2": lambda: pivot_level(high_a, low_a, close_a, "R2"),
+        "S1": lambda: pivot_level(high_a, low_a, close_a, "S1"),
+        "S2": lambda: pivot_level(high_a, low_a, close_a, "S2"),
+        "FibPivotPoint": lambda: pivot_level(high_a, low_a, close_a, "PP"),
+        "FibR1": lambda: pivot_level(high_a, low_a, close_a, "FIBR1"),
+        "FibR2": lambda: pivot_level(high_a, low_a, close_a, "FIBR2"),
+        "FibS1": lambda: pivot_level(high_a, low_a, close_a, "FIBS1"),
+        "FibS2": lambda: pivot_level(high_a, low_a, close_a, "FIBS2"),
         "VROC": _call_vroc,
         "VOLUME_ROC": _call_vroc,
         "LinearRegression": _call_1p(linear_regression, 14),
@@ -596,11 +979,29 @@ def evaluate_rule(
         "WMA": _call_1p(wma, 20),
         "HMA": _call_1p(hma, 20),
         "ZLEMA": _call_1p(zlema, 20),
+        "KAMA": _call_1p(kama, 10),
+        "PSAR": lambda step=0.02, max_af=0.20: psar(high_a, low_a, step, max_af),
+        "Psar": lambda step=0.02, max_af=0.20: psar(high_a, low_a, step, max_af),
+        "SuperTrend": lambda p=10, m=3.0: supertrend(high_a, low_a, close_a, p, m),
+        "SUPERTREND": lambda p=10, m=3.0: supertrend(high_a, low_a, close_a, p, m),
+        "CCI": lambda p=20: cci(high_a, low_a, close_a, p),
+        "MFI": lambda p=14: mfi(high_a, low_a, close_a, vol_a, p),
+        "ADX": lambda p=14: adx(high_a, low_a, close_a, p),
+        "Hurst": lambda p=20: hurst_exponent(high_a, low_a, close_a, p),
+        "HURST": lambda p=20: hurst_exponent(high_a, low_a, close_a, p),
         "RSI": _call_1p(rsi, 14),
         "MACD": _call_macd,
+        "MACDSignal": _call_macd_signal,
+        "MACDSIGNAL": _call_macd_signal,
+        "MACDHist": _call_macd_hist,
+        "MACDHIST": _call_macd_hist,
+        "MACDDiff": _call_macd_hist,
         "MOM": _call_1p(mom, 10),
         "ROC": _call_1p(roc, 10),
         "STOCH_K": lambda p=14: stoch_k(high_a, low_a, close_a, p),
+        "StochK": lambda p=14: stoch_k(high_a, low_a, close_a, p),
+        "STOCH_D": lambda p=14, sm=3: stoch_d(high_a, low_a, close_a, p, sm),
+        "StochD": lambda p=14, sm=3: stoch_d(high_a, low_a, close_a, p, sm),
         "ATR": lambda p=14: atr(high_a, low_a, close_a, p),
         "ZSCORE": _call_1p(zscore, 20),
         "ZScore": _call_1p(zscore, 20),
@@ -611,9 +1012,19 @@ def evaluate_rule(
         "BollingerBandMiddle": lambda p=20, m=2.0: sma(close_a, p),
         "BollingerBandLower": _call_bb(bb_lower),
         "DONCHIAN_HIGH": lambda p=20: donchian_high(high_a, p),
+        "DONCHIAN_MID": lambda p=20: 0.5 * (donchian_high(high_a, p) + donchian_low(low_a, p)),
         "DONCHIAN_LOW": lambda p=20: donchian_low(low_a, p),
         "DonchianHigh": lambda p=20: donchian_high(high_a, p),
+        "DonchianMid": lambda p=20: 0.5 * (donchian_high(high_a, p) + donchian_low(low_a, p)),
         "DonchianLow": lambda p=20: donchian_low(low_a, p),
+        "Highest": lambda p=20: donchian_high(high_a, p),
+        "Lowest": lambda p=20: donchian_low(low_a, p),
+        "GapUp": lambda pct=0.5: gap_up(open_a, close_a, pct),
+        "GAPUP": lambda pct=0.5: gap_up(open_a, close_a, pct),
+        "GapDown": lambda pct=0.5: gap_down(open_a, close_a, pct),
+        "GAPDOWN": lambda pct=0.5: gap_down(open_a, close_a, pct),
+        "ConsecutiveHigherCloses": lambda bars=3: consecutive_higher_closes(close_a, bars),
+        "ConsecutiveLowerCloses": lambda bars=3: consecutive_lower_closes(close_a, bars),
     }
 
     if custom_signals:

@@ -87,12 +87,18 @@ class StratGenSettings:
     stop_loss_pct: Optional[float] = 1.5
     profit_target_pct: Optional[float] = 3.0
     trailing_stop_pct: Optional[float] = None
+    trailing_stop_dollars: Optional[float] = None
     stop_loss_dollars: Optional[float] = None
     profit_target_dollars: Optional[float] = None
     max_hold_bars: Optional[int] = None
     max_hold_bars_in_profit: Optional[int] = None
     monthly_profit_target_dollars: Optional[float] = None
     monthly_stop_loss_dollars: Optional[float] = None
+    daily_profit_target_dollars: Optional[float] = None
+    daily_stop_loss_dollars: Optional[float] = None
+    weekly_profit_target_dollars: Optional[float] = None
+    weekly_stop_loss_dollars: Optional[float] = None
+    periodic_risk_period: str = "Monthly"  # "Daily" | "Weekly" | "Monthly"
 
     # Intraday Session Controls
     exit_on_session_close: bool = False

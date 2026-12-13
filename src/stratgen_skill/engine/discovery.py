@@ -40,22 +40,49 @@ def _canonical_signal_key(name: str) -> str:
         "WMA": "WMA",
         "HMA": "HMA",
         "ZLEMA": "ZLEMA",
+        "KAMA": "KAMA",
+        "PSAR": "PSAR",
+        "PARABOLICSAR": "PSAR",
+        "SUPERTREND": "SUPERTREND",
+        "CCI": "CCI",
+        "MFI": "MFI",
+        "MONEYFLOWINDEX": "MFI",
+        "ADX": "ADX",
+        "HURST": "HURST",
         "ZSCORE": "ZSCORE",
         "KELTNER": "KELTNER",
         "KELTNERUPPER": "KELTNER",
         "KELTNERLOWER": "KELTNER",
+        "KELTNERMIDDLE": "KELTNER",
         "BOLLINGER": "BB",
         "BB": "BB",
         "BBUPPER": "BB",
         "BBLOWER": "BB",
         "DONCHIAN": "DONCHIAN",
         "DONCHIANHIGH": "DONCHIAN",
+        "DONCHIANMID": "DONCHIAN",
         "DONCHIANLOW": "DONCHIAN",
+        "VWAPSTDDEV": "VWAPSTDDEV",
+        "VWAPUPPERSTDDEV": "VWAPSTDDEV",
+        "VWAPLOWERSTDDEV": "VWAPSTDDEV",
+        "PIVOT": "PIVOT",
+        "PIVOTPOINT": "PIVOT",
+        "PIVOTS": "PIVOT",
         "MACD": "MACD",
+        "MACDSIGNAL": "MACDSIGNAL",
+        "MACDHIST": "MACDHIST",
+        "MACDDIFF": "MACDHIST",
         "MOM": "MOM",
         "ROC": "ROC",
         "STOCHK": "STOCHK",
+        "STOCHD": "STOCHD",
         "ATR": "ATR",
+        "GAP": "GAP",
+        "GAPUP": "GAP",
+        "GAPDOWN": "GAP",
+        "CONSECUTIVE": "CONSECUTIVE",
+        "CONSECUTIVEHIGHERCLOSES": "CONSECUTIVE",
+        "CONSECUTIVELOWERCLOSES": "CONSECUTIVE",
         "LINEARREGRESSION": "LINEARREGRESSION",
         "LINREG": "LINEARREGRESSION",
         "MLR": "LINEARREGRESSION",
@@ -159,6 +186,101 @@ def build_atomic_signal_rules(signal_name: str, price_source: str = "Close") -> 
             _item(f"{fn}20_Above", f"{px} > {ind}", f"{px} < {ind}"),
             _item(f"{fn}20_Cross", f"CrossAbove({px}, {ind})", f"CrossBelow({px}, {ind})"),
         ]
+    if key == "KAMA":
+        ind = f"KAMA({px}, 10)" if px != "Close" else "KAMA(10)"
+        ind_tpl = f"KAMA({px}, {{p}})" if px != "Close" else "KAMA({p})"
+        return [
+            _item("KAMA_Above", f"{px} > {ind}", f"{px} < {ind}",
+                  f"{px} > {ind_tpl}", f"{px} < {ind_tpl}", [10, 20, 30], [10, 20, 30]),
+            _item("KAMA_Cross", f"CrossAbove({px}, {ind})", f"CrossBelow({px}, {ind})",
+                  f"CrossAbove({px}, {ind_tpl})", f"CrossBelow({px}, {ind_tpl})", [10, 20, 30], [10, 20, 30]),
+        ]
+    if key == "PSAR":
+        return [
+            _item("PSAR_Cross", f"CrossAbove({px}, PSAR())", f"CrossBelow({px}, PSAR())"),
+            _item("PSAR_Trend", f"{px} > PSAR()", f"{px} < PSAR()"),
+        ]
+    if key == "SUPERTREND":
+        return [
+            _item("SuperTrend_Bull", f"{px} > SuperTrend(10, 3.0)", f"{px} < SuperTrend(10, 3.0)",
+                  f"{px} > SuperTrend({{p}}, 3.0)", f"{px} < SuperTrend({{p}}, 3.0)", [7, 10, 14, 20], [7, 10, 14, 20]),
+            _item("SuperTrend_Cross", f"CrossAbove({px}, SuperTrend(10, 3.0))", f"CrossBelow({px}, SuperTrend(10, 3.0))",
+                  f"CrossAbove({px}, SuperTrend({{p}}, 3.0))", f"CrossBelow({px}, SuperTrend({{p}}, 3.0))", [7, 10, 14, 20], [7, 10, 14, 20]),
+        ]
+    if key == "CCI":
+        return [
+            _item("CCI_MR", "CCI(20) < -100", "CCI(20) > 100",
+                  "CCI(20) < {p}", "CCI(20) > {p}", [-150, -100], [100, 150]),
+            _item("CCI_Break", "CrossAbove(CCI(20), 100)", "CrossBelow(CCI(20), -100)",
+                  "CrossAbove(CCI(20), {p})", "CrossBelow(CCI(20), {p})", [50, 100], [-100, -50]),
+        ]
+    if key == "MFI":
+        return [
+            _item("MFI_MR", "MFI(14) < 20", "MFI(14) > 80",
+                  "MFI(14) < {p}", "MFI(14) > {p}", [20, 30], [70, 80]),
+            _item("MFI_Cross", "CrossAbove(MFI(14), 20)", "CrossBelow(MFI(14), 80)",
+                  "CrossAbove(MFI(14), {p})", "CrossBelow(MFI(14), {p})", [20, 30], [70, 80]),
+        ]
+    if key == "ADX":
+        return [
+            _item("ADX_Trend", "ADX(14) > 25", "ADX(14) > 25",
+                  "ADX(14) > {p}", "ADX(14) > {p}", [20, 25, 30], [20, 25, 30]),
+            _item("ADX_Quiet", "ADX(14) < 20", "ADX(14) < 20",
+                  "ADX(14) < {p}", "ADX(14) < {p}", [15, 20, 25], [15, 20, 25]),
+        ]
+    if key == "HURST":
+        return [
+            _item("Hurst_Trend", "Hurst(20) > 0.55", "Hurst(20) > 0.55",
+                  "Hurst(20) > {p}", "Hurst(20) > {p}", [0.5, 0.55, 0.6], [0.5, 0.55, 0.6]),
+            _item("Hurst_MR", "Hurst(20) < 0.45", "Hurst(20) < 0.45",
+                  "Hurst(20) < {p}", "Hurst(20) < {p}", [0.4, 0.45, 0.5], [0.4, 0.45, 0.5]),
+        ]
+    if key == "VWAPSTDDEV":
+        return [
+            _item("VWAPStdDev_Break", f"CrossAbove({px}, VWAPUpperStdDev(2.0))", f"CrossBelow({px}, VWAPLowerStdDev(2.0))",
+                  f"CrossAbove({px}, VWAPUpperStdDev({{p}}))", f"CrossBelow({px}, VWAPLowerStdDev({{p}}))", [1.0, 2.0], [1.0, 2.0]),
+            _item("VWAPStdDev_MR", f"{px} < VWAPLowerStdDev(2.0)", f"{px} > VWAPUpperStdDev(2.0)",
+                  f"{px} < VWAPLowerStdDev({{p}})", f"{px} > VWAPUpperStdDev({{p}})", [1.0, 2.0], [1.0, 2.0]),
+        ]
+    if key == "PIVOT":
+        return [
+            _item("Pivot_Above", f"{px} > PivotPoint()", f"{px} < PivotPoint()"),
+            _item("Pivot_R1S1_Break", f"{px} > PivotPointR1()", f"{px} < PivotPointS1()"),
+            _item("Pivot_R1S1_MR", f"{px} < PivotPointS1()", f"{px} > PivotPointR1()"),
+        ]
+    if key == "MACDSIGNAL":
+        m = f"MACD({px}, 12, 26, 9)" if px != "Close" else "MACD(12, 26, 9)"
+        ms = f"MACDSignal({px}, 12, 26, 9)" if px != "Close" else "MACDSignal(12, 26, 9)"
+        return [
+            _item("MACD_CrossSig", f"CrossAbove({m}, {ms})", f"CrossBelow({m}, {ms})"),
+            _item("MACD_AboveSig", f"{m} > {ms}", f"{m} < {ms}"),
+        ]
+    if key == "MACDHIST":
+        mh = f"MACDHist({px}, 12, 26, 9)" if px != "Close" else "MACDHist(12, 26, 9)"
+        return [
+            _item("MACDHist_Pos", f"{mh} > 0", f"{mh} < 0"),
+            _item("MACDHist_Cross0", f"CrossAbove({mh}, 0)", f"CrossBelow({mh}, 0)"),
+        ]
+    if key == "STOCHD":
+        return [
+            _item("StochD_OS", "STOCH_D(14, 3) < 25", "STOCH_D(14, 3) > 75",
+                  "STOCH_D(14, 3) < {p}", "STOCH_D(14, 3) > {p}", [20, 25], [75, 80]),
+            _item("StochKD_Cross", "CrossAbove(STOCH_K(14), STOCH_D(14, 3))", "CrossBelow(STOCH_K(14), STOCH_D(14, 3))"),
+        ]
+    if key == "GAP":
+        return [
+            _item("Gap_Mom", "GapUp(0.5) > 0", "GapDown(0.5) > 0",
+                  "GapUp({p}) > 0", "GapDown({p}) > 0", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+            _item("Gap_Fade", "GapDown(0.5) > 0", "GapUp(0.5) > 0",
+                  "GapDown({p}) > 0", "GapUp({p}) > 0", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+        ]
+    if key == "CONSECUTIVE":
+        return [
+            _item("Consec_Mom", "ConsecutiveHigherCloses(3) > 0", "ConsecutiveLowerCloses(3) > 0",
+                  "ConsecutiveHigherCloses({p}) > 0", "ConsecutiveLowerCloses({p}) > 0", [2, 3, 4], [2, 3, 4]),
+            _item("Consec_MR", "ConsecutiveLowerCloses(3) > 0", "ConsecutiveHigherCloses(3) > 0",
+                  "ConsecutiveLowerCloses({p}) > 0", "ConsecutiveHigherCloses({p}) > 0", [2, 3, 4], [2, 3, 4]),
+        ]
     if key == "ZSCORE":
         z = f"ZSCORE({px}, 20)" if px != "Close" else "ZSCORE(20)"
         return [
@@ -261,14 +383,17 @@ def generate_candidate_rule_sets(
     entry_rule_count: int = 2,
     direction: str = "Both",
     exit_signals: Optional[List[str]] = None,
+    exit_rule_count: int = 1,
     max_rule_combinations: int = 120,
 ) -> List[Dict[str, Any]]:
     """
     Generate multi-rule candidate strategy definitions combining `entry_rule_count` distinct signal families.
     Interleaves candidates round-robin across all signal-family pairs so every signal pair is evenly covered.
-    When `exit_signals` is empty, indicator exits are disabled (None).
+    When `exit_signals` is empty, indicator exits are disabled (None). When multiple `exit_signals` are
+    provided, builds multi-exit combinations across all exit signal families (Desktop NumExitRules parity).
     """
     rule_count = max(1, min(3, int(entry_rule_count)))
+    ex_rule_count = max(1, min(3, int(exit_rule_count)))
     dir_norm = (direction or "Both").strip().lower()
 
     # Collect atomic rule lists per unique signal family
@@ -287,12 +412,38 @@ def generate_candidate_rule_sets(
 
     eff_count = min(rule_count, len(seen_keys))
 
-    # Optional indicator exit (only if exit_signals explicitly provided)
-    exit_pair: Tuple[Optional[str], Optional[str]] = (None, None)
+    # Multi-signal / multi-rule indicator exits (Desktop NumExitRules parity)
+    exit_variants: List[Tuple[str, Optional[str], Optional[str]]] = [("", None, None)]
     if exit_signals:
-        ex_atoms = build_atomic_signal_rules(exit_signals[0], price_source=price_source)
-        if ex_atoms:
-            exit_pair = (ex_atoms[0]["short"], ex_atoms[0]["long"])
+        ex_seen: List[str] = []
+        ex_fam_atoms: Dict[str, List[Dict[str, Any]]] = {}
+        for esig in exit_signals:
+            ek = _canonical_signal_key(esig)
+            if ek not in ex_fam_atoms:
+                eatoms = build_atomic_signal_rules(esig, price_source=price_source)
+                if eatoms:
+                    ex_seen.append(ek)
+                    ex_fam_atoms[ek] = eatoms
+        if ex_seen:
+            eff_ex_count = min(ex_rule_count, len(ex_seen))
+            built_exits: List[Tuple[str, Optional[str], Optional[str]]] = []
+            for efam_combo in combinations(ex_seen, eff_ex_count):
+                e_combos: List[List[Dict[str, Any]]] = [[]]
+                for efam in efam_combo:
+                    nxt: List[List[Dict[str, Any]]] = []
+                    # Take up to 2 representative atoms per exit family to keep combinatorial explosion bounded
+                    for pref in e_combos:
+                        for ea in ex_fam_atoms[efam][:2]:
+                            nxt.append(pref + [ea])
+                    e_combos = nxt
+                for echosen in e_combos:
+                    etag = "__".join(c["tag"] for c in echosen)
+                    # Exit long on short-side reversal condition, exit short on long-side reversal condition
+                    lex = " && ".join(f"({c['short']})" for c in echosen) if len(echosen) > 1 else echosen[0]["short"]
+                    sex = " && ".join(f"({c['long']})" for c in echosen) if len(echosen) > 1 else echosen[0]["long"]
+                    built_exits.append((etag, lex, sex))
+            if built_exits:
+                exit_variants = built_exits[:8]
 
     # Build per-family-pair buckets, then interleave round-robin so every pair is covered
     buckets: List[List[Dict[str, Any]]] = []
@@ -329,39 +480,41 @@ def generate_candidate_rule_sets(
             long_tpl = " && ".join(l_tpl_parts)
             short_tpl = " && ".join(s_tpl_parts)
 
-            if dir_norm == "long":
-                short_expr_final = None
-                long_expr_final = long_expr
-                long_tpl_final, short_tpl_final = long_tpl, None
-                l_exit, s_exit = exit_pair[0], None
-            elif dir_norm == "short":
-                long_expr_final = None
-                short_expr_final = short_expr
-                long_tpl_final, short_tpl_final = None, short_tpl
-                l_exit, s_exit = None, exit_pair[1]
-            else:
-                long_expr_final = long_expr
-                short_expr_final = short_expr
-                long_tpl_final, short_tpl_final = long_tpl, short_tpl
-                l_exit, s_exit = exit_pair[0], exit_pair[1]
+            for ex_tag, ex_l, ex_s in exit_variants:
+                if dir_norm == "long":
+                    short_expr_final = None
+                    long_expr_final = long_expr
+                    long_tpl_final, short_tpl_final = long_tpl, None
+                    l_exit, s_exit = ex_l, None
+                elif dir_norm == "short":
+                    long_expr_final = None
+                    short_expr_final = short_expr
+                    long_tpl_final, short_tpl_final = None, short_tpl
+                    l_exit, s_exit = None, ex_s
+                else:
+                    long_expr_final = long_expr
+                    short_expr_final = short_expr
+                    long_tpl_final, short_tpl_final = long_tpl, short_tpl
+                    l_exit, s_exit = ex_l, ex_s
 
-            bucket.append(
-                {
-                    "candidate_id": "__".join(tags),
-                    "signals_used": list(fam_combo),
-                    "price_source": price_source,
-                    "long_entry_expression": long_expr_final,
-                    "short_entry_expression": short_expr_final,
-                    "long_exit_expression": l_exit,
-                    "short_exit_expression": s_exit,
-                    "wfo_long_template": long_tpl_final,
-                    "wfo_short_template": short_tpl_final,
-                    "wfo_long_p1_grid": l_grids[0],
-                    "wfo_long_p2_grid": l_grids[1],
-                    "wfo_short_p1_grid": s_grids[0],
-                    "wfo_short_p2_grid": s_grids[1],
-                }
-            )
+                cand_id = "__".join(tags) + (f"__EXIT_{ex_tag}" if ex_tag else "")
+                bucket.append(
+                    {
+                        "candidate_id": cand_id,
+                        "signals_used": list(fam_combo),
+                        "price_source": price_source,
+                        "long_entry_expression": long_expr_final,
+                        "short_entry_expression": short_expr_final,
+                        "long_exit_expression": l_exit,
+                        "short_exit_expression": s_exit,
+                        "wfo_long_template": long_tpl_final,
+                        "wfo_short_template": short_tpl_final,
+                        "wfo_long_p1_grid": l_grids[0],
+                        "wfo_long_p2_grid": l_grids[1],
+                        "wfo_short_p1_grid": s_grids[0],
+                        "wfo_short_p2_grid": s_grids[1],
+                    }
+                )
         if bucket:
             buckets.append(bucket)
 
@@ -385,13 +538,19 @@ def discover_strategies(
     price_source: str = "Close",
     entry_rule_count: int = 2,
     exit_signals: Optional[List[str]] = None,
+    exit_rule_count: int = 1,
     direction: str = "Both",
     sl_dollars_grid: Optional[List[float]] = None,
     pt_dollars_grid: Optional[List[float]] = None,
     sl_grid: Optional[List[float]] = None,
     pt_grid: Optional[List[float]] = None,
+    trailing_stop_dollars_grid: Optional[List[float]] = None,
+    trailing_stop_pct_grid: Optional[List[float]] = None,
+    max_hold_bars_grid: Optional[List[int]] = None,
+    max_hold_bars_in_profit_grid: Optional[List[int]] = None,
     monthly_sl_dollars_grid: Optional[List[float]] = None,
     monthly_pt_dollars_grid: Optional[List[float]] = None,
+    periodic_risk_period: Optional[str] = None,
     disable_regular_sl: bool = False,
     disable_regular_pt: bool = False,
     min_ret_dd: float = 2.0,
@@ -411,12 +570,15 @@ def discover_strategies(
     """
     t_start = time.perf_counter()
     cfg = deepcopy(settings or StratGenSettings())
+    if periodic_risk_period:
+        cfg.periodic_risk_period = periodic_risk_period
     candidates = generate_candidate_rule_sets(
         entry_signals=entry_signals,
         price_source=price_source,
         entry_rule_count=entry_rule_count,
         direction=direction,
         exit_signals=exit_signals,
+        exit_rule_count=exit_rule_count,
         max_rule_combinations=max_rule_combinations,
     )
 
@@ -449,6 +611,26 @@ def discover_strategies(
         [float(x) for x in monthly_pt_dollars_grid]
         if monthly_pt_dollars_grid
         else [getattr(cfg, "monthly_profit_target_dollars", None)]
+    )
+    tr_usd_vals: List[Optional[float]] = (
+        [float(x) for x in trailing_stop_dollars_grid]
+        if trailing_stop_dollars_grid
+        else [getattr(cfg, "trailing_stop_dollars", None)]
+    )
+    tr_pct_vals: List[Optional[float]] = (
+        [float(x) for x in trailing_stop_pct_grid]
+        if trailing_stop_pct_grid
+        else [getattr(cfg, "trailing_stop_pct", None)]
+    )
+    mh_vals: List[Optional[int]] = (
+        [int(x) for x in max_hold_bars_grid]
+        if max_hold_bars_grid
+        else [getattr(cfg, "max_hold_bars", None)]
+    )
+    mhp_vals: List[Optional[int]] = (
+        [int(x) for x in max_hold_bars_in_profit_grid]
+        if max_hold_bars_in_profit_grid
+        else [getattr(cfg, "max_hold_bars_in_profit", None)]
     )
 
     n_bars = len(df)
@@ -538,72 +720,85 @@ def discover_strategies(
             for pt in pt_vals:
                 for msl in msl_vals:
                     for mpt in mpt_vals:
-                        trial_cfg = deepcopy(cfg)
-                        if use_currency:
-                            trial_cfg.stop_loss_pct = None
-                            trial_cfg.profit_target_pct = None
-                            trial_cfg.stop_loss_dollars = sl
-                            trial_cfg.profit_target_dollars = pt
-                        else:
-                            trial_cfg.stop_loss_dollars = None
-                            trial_cfg.profit_target_dollars = None
-                            trial_cfg.stop_loss_pct = sl
-                            trial_cfg.profit_target_pct = pt
-                        trial_cfg.monthly_stop_loss_dollars = msl
-                        trial_cfg.monthly_profit_target_dollars = mpt
+                      for tr_u in tr_usd_vals:
+                        for tr_p in tr_pct_vals:
+                          for mh in mh_vals:
+                            for mhp in mhp_vals:
+                                trial_cfg = deepcopy(cfg)
+                                if use_currency:
+                                    trial_cfg.stop_loss_pct = None
+                                    trial_cfg.profit_target_pct = None
+                                    trial_cfg.stop_loss_dollars = sl
+                                    trial_cfg.profit_target_dollars = pt
+                                else:
+                                    trial_cfg.stop_loss_dollars = None
+                                    trial_cfg.profit_target_dollars = None
+                                    trial_cfg.stop_loss_pct = sl
+                                    trial_cfg.profit_target_pct = pt
+                                trial_cfg.monthly_stop_loss_dollars = msl
+                                trial_cfg.monthly_profit_target_dollars = mpt
+                                trial_cfg.trailing_stop_dollars = tr_u
+                                trial_cfg.trailing_stop_pct = tr_p
+                                trial_cfg.max_hold_bars = mh
+                                trial_cfg.max_hold_bars_in_profit = mhp
 
-                        res = run_bar_close_backtest(
-                            df=df,
-                            symbol=symbol,
-                            long_entry_expr=l_ent,
-                            short_entry_expr=s_ent,
-                            long_exit_expr=l_ext,
-                            short_exit_expr=s_ext,
-                            settings=trial_cfg,
-                            custom_signals=custom_signals,
-                            is_oos=False,
-                            min_ret_dd_override=min_ret_dd,
-                            max_dd_pct_override=max_dd_pct,
-                            max_dd_dollars_override=max_dd_dollars,
-                            precomputed_signals=precomp_map,
-                            precomputed_context=bt_ctx,
-                            metrics_only=True,
-                        )
-                        total_backtests += 1
-                        m = res["metrics"]
-                        enough_trades = m["trades_count"] >= min_trades
-                        passed = bool(m["passed_gate"] and enough_trades)
-                        rank_key = (
-                            1 if passed else 0,
-                            float(m["ret_dd"]) if enough_trades else -999.0,
-                            float(m["net_profit"]) if enough_trades else -1e9,
-                        )
-                        if rank_key > best_key:
-                            best_key = rank_key
-                            best_item = {
-                                "symbol": symbol.upper(),
-                                "candidate_id": cand_id,
-                                "signals_used": sigs_used,
-                                "price_source": price_source,
-                                "rules": {
-                                    "long_entry": l_ent,
-                                    "short_entry": s_ent,
-                                    "long_exit": l_ext,
-                                    "short_exit": s_ext,
-                                },
-                                "risk_mode": "currency" if use_currency else "percent",
-                                "stop_loss_dollars": sl if use_currency else None,
-                                "profit_target_dollars": pt if use_currency else None,
-                                "stop_loss_pct": None if use_currency else sl,
-                                "profit_target_pct": None if use_currency else pt,
-                                "monthly_stop_loss_dollars": msl,
-                                "monthly_profit_target_dollars": mpt,
-                                "passed_gate": passed,
-                                "metrics": {k: v for k, v in m.items() if k not in ("equity_curve", "daily_pnl")},
-                                "wfo_template": wfo_meta or {},
-                                "_best_cfg": trial_cfg,
-                                "_precomp": precomp_map,
-                            }
+                                res = run_bar_close_backtest(
+                                    df=df,
+                                    symbol=symbol,
+                                    long_entry_expr=l_ent,
+                                    short_entry_expr=s_ent,
+                                    long_exit_expr=l_ext,
+                                    short_exit_expr=s_ext,
+                                    settings=trial_cfg,
+                                    custom_signals=custom_signals,
+                                    is_oos=False,
+                                    min_ret_dd_override=min_ret_dd,
+                                    max_dd_pct_override=max_dd_pct,
+                                    max_dd_dollars_override=max_dd_dollars,
+                                    precomputed_signals=precomp_map,
+                                    precomputed_context=bt_ctx,
+                                    metrics_only=True,
+                                )
+                                total_backtests += 1
+                                m = res["metrics"]
+                                enough_trades = m["trades_count"] >= min_trades
+                                passed = bool(m["passed_gate"] and enough_trades)
+                                rank_key = (
+                                    1 if passed else 0,
+                                    float(m["ret_dd"]) if enough_trades else -999.0,
+                                    float(m["net_profit"]) if enough_trades else -1e9,
+                                )
+                                if rank_key > best_key:
+                                    best_key = rank_key
+                                    best_item = {
+                                        "symbol": symbol.upper(),
+                                        "candidate_id": cand_id,
+                                        "signals_used": sigs_used,
+                                        "price_source": price_source,
+                                        "rules": {
+                                            "long_entry": l_ent,
+                                            "short_entry": s_ent,
+                                            "long_exit": l_ext,
+                                            "short_exit": s_ext,
+                                        },
+                                        "risk_mode": "currency" if use_currency else "percent",
+                                        "stop_loss_dollars": sl if use_currency else None,
+                                        "profit_target_dollars": pt if use_currency else None,
+                                        "stop_loss_pct": None if use_currency else sl,
+                                        "profit_target_pct": None if use_currency else pt,
+                                        "trailing_stop_dollars": tr_u,
+                                        "trailing_stop_pct": tr_p,
+                                        "max_hold_bars": mh,
+                                        "max_hold_bars_in_profit": mhp,
+                                        "periodic_risk_period": trial_cfg.periodic_risk_period,
+                                        "monthly_stop_loss_dollars": msl,
+                                        "monthly_profit_target_dollars": mpt,
+                                        "passed_gate": passed,
+                                        "metrics": {k: v for k, v in m.items() if k not in ("equity_curve", "daily_pnl")},
+                                        "wfo_template": wfo_meta or {},
+                                        "_best_cfg": trial_cfg,
+                                        "_precomp": precomp_map,
+                                    }
         return best_item
 
     for cand in candidates:
