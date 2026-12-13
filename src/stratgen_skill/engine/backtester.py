@@ -314,6 +314,37 @@ class TradeRecord:
         return asdict(self)
 
 
+def extract_goal_metric_value(metrics: Dict[str, Any], goal_metric: str = "RetDD") -> float:
+    """Extract numeric metric value for any StratGenV3 Desktop GoalMetric selection."""
+    m = (goal_metric or "RetDD").strip().lower().replace("_", "")
+    principal = float(metrics.get("principal_account_size", 100_000.0) or 100_000.0)
+    net_p = float(metrics.get("net_profit", 0.0) or 0.0)
+    mapping = {
+        "retdd": float(metrics.get("ret_dd", 0.0) or 0.0),
+        "sharpe": float(metrics.get("sharpe", 0.0) or 0.0),
+        "sortino": float(metrics.get("sortino", 0.0) or 0.0),
+        "netprofitdollar": net_p,
+        "netprofit": net_p,
+        "netprofitpercent": (net_p / principal * 100.0) if principal > 0 else 0.0,
+        "cagr": float(metrics.get("cagr_pct", 0.0) or 0.0),
+        "winrate": float(metrics.get("win_rate", 0.0) or 0.0),
+        "lossrate": max(0.0, 100.0 - float(metrics.get("win_rate", 0.0) or 0.0)),
+        "profitfactor": float(metrics.get("profit_factor", 0.0) or 0.0),
+        "drawdowndollar": float(metrics.get("max_drawdown", 0.0) or 0.0),
+        "drawdownpercent": float(metrics.get("max_drawdown_pct", 0.0) or 0.0),
+        "expectancy": float(metrics.get("avg_trade", 0.0) or 0.0),
+        "avgtrade": float(metrics.get("avg_trade", 0.0) or 0.0),
+        "calmar": float(metrics.get("calmar", 0.0) or 0.0),
+        "totalfees": float(metrics.get("total_commission", 0.0) or 0.0),
+    }
+    return mapping.get(m, float(metrics.get("ret_dd", 0.0) or 0.0))
+
+
+def is_lower_better_goal_metric(goal_metric: str = "RetDD") -> bool:
+    m = (goal_metric or "RetDD").strip().lower().replace("_", "")
+    return m in ("drawdowndollar", "drawdownpercent", "lossrate", "totalfees")
+
+
 def _parse_session_close_hhmm(session_close_time: Optional[str]) -> int:
     """Parse 'HH:MM' or 'HH:MM:SS' into integer HHMM (e.g. '15:30' -> 1530)."""
     if not session_close_time:
@@ -906,28 +937,52 @@ def run_bar_close_backtest(
     max_hold = int(max_hold_raw) if (max_hold_raw is not None and max_hold_raw > 0) else None
     max_hold_profit = int(max_hold_profit_raw) if (max_hold_profit_raw is not None and max_hold_profit_raw > 0) else None
 
-    # Resolve periodic risk governor (Daily / Weekly / Monthly — Desktop PeriodicRiskPeriod parity)
+    # Resolve periodic risk governor (Daily / Weekly / Monthly — Desktop PeriodicRiskPeriod parity, $ or %)
     daily_pt = float(daily_pt_raw) if (daily_pt_raw is not None and daily_pt_raw > 0) else None
     daily_sl = float(daily_sl_raw) if (daily_sl_raw is not None and daily_sl_raw > 0) else None
     weekly_pt = float(weekly_pt_raw) if (weekly_pt_raw is not None and weekly_pt_raw > 0) else None
     weekly_sl = float(weekly_sl_raw) if (weekly_sl_raw is not None and weekly_sl_raw > 0) else None
     monthly_pt = float(monthly_pt_raw) if (monthly_pt_raw is not None and monthly_pt_raw > 0) else None
     monthly_sl = float(monthly_sl_raw) if (monthly_sl_raw is not None and monthly_sl_raw > 0) else None
+    per_pt_pct_raw = getattr(cfg, "periodic_profit_target_pct", None)
+    per_sl_pct_raw = getattr(cfg, "periodic_stop_loss_pct", None)
+    per_pt_from_pct = (
+        float(cfg.principal_account_size) * (abs(float(per_pt_pct_raw)) / 100.0)
+        if (per_pt_pct_raw is not None and float(per_pt_pct_raw) > 0)
+        else None
+    )
+    per_sl_from_pct = (
+        float(cfg.principal_account_size) * (abs(float(per_sl_pct_raw)) / 100.0)
+        if (per_sl_pct_raw is not None and float(per_sl_pct_raw) > 0)
+        else None
+    )
 
     if daily_pt is not None or daily_sl is not None:
         periodic_mode = 1
-        periodic_pt, periodic_sl = daily_pt, daily_sl
+        periodic_pt = daily_pt if daily_pt is not None else per_pt_from_pct
+        periodic_sl = daily_sl if daily_sl is not None else per_sl_from_pct
         bar_period_keys = bar_day_keys
     elif weekly_pt is not None or weekly_sl is not None:
         periodic_mode = 2
-        periodic_pt, periodic_sl = weekly_pt, weekly_sl
+        periodic_pt = weekly_pt if weekly_pt is not None else per_pt_from_pct
+        periodic_sl = weekly_sl if weekly_sl is not None else per_sl_from_pct
         bar_period_keys = bar_weeks
     else:
         periodic_mode = 1 if periodic_period_str == "daily" else (2 if periodic_period_str == "weekly" else 0)
-        periodic_pt, periodic_sl = monthly_pt, monthly_sl
+        periodic_pt = monthly_pt if monthly_pt is not None else per_pt_from_pct
+        periodic_sl = monthly_sl if monthly_sl is not None else per_sl_from_pct
         bar_period_keys = bar_day_keys if periodic_mode == 1 else (bar_weeks if periodic_mode == 2 else bar_months)
 
-    if _HAS_NUMBA:
+    sizing_mode = str(getattr(cfg, "position_sizing_mode", "Fixed Size") or "Fixed Size").strip().lower()
+    entry_mode = str(getattr(cfg, "position_entry_mode", "Single Entry") or "Single Entry").strip().lower()
+    max_pyramids = max(1, int(getattr(cfg, "max_pyramid_entries", 3) or 1)) if entry_mode == "pyramiding" else 1
+    use_dynamic_sizing = sizing_mode in ("fixed dollar risk", "percent equity risk", "fixed notional")
+    use_pyramiding = max_pyramids > 1
+    fixed_dollar_risk = max(0.0, float(getattr(cfg, "fixed_dollar_risk", 1000.0) or 1000.0))
+    percent_equity_risk = max(0.0, float(getattr(cfg, "percent_equity_risk", 1.0) or 1.0))
+    fixed_notional = max(0.0, float(getattr(cfg, "fixed_notional", 10000.0) or 10000.0))
+
+    if _HAS_NUMBA and not use_dynamic_sizing and not use_pyramiding:
         max_tr = max(64, int(np.count_nonzero(np.logical_or(long_entries, short_entries))) + 4)
         (
             e_idx_a,
@@ -1103,12 +1158,16 @@ def run_bar_close_backtest(
 
     trades: List[TradeRecord] = []
     pos = 0  # 0 flat, 1 long, -1 short
+    pos_qty = 0
+    current_entries = 0
     entry_idx = 0
     raw_entry_price = 0.0
     entry_price = 0.0
     peak_fav_price = 0.0
     pending_entry = 0  # 0 none, 1 long, -1 short (submitted on bar i-1 close, fills on bar i open)
+    pending_add = 0    # pyramiding same-direction add queued on bar close, fills at next bar Open
     pending_exit_reason: Optional[str] = None
+    running_equity = float(cfg.principal_account_size)
     cur_period_key = int(bar_period_keys[0])
     period_realized_pnl = 0.0
     period_locked = False
@@ -1116,12 +1175,35 @@ def run_bar_close_backtest(
     periodic_pt_reason = "DailyProfitTarget_BarClose" if periodic_mode == 1 else ("WeeklyProfitTarget_BarClose" if periodic_mode == 2 else "MonthlyProfitTarget_BarClose")
     periodic_sl_reason = "DailyStopLoss_BarClose" if periodic_mode == 1 else ("WeeklyStopLoss_BarClose" if periodic_mode == 2 else "MonthlyStopLoss_BarClose")
 
+    def _resolve_entry_qty(raw_px: float) -> int:
+        if not use_dynamic_sizing:
+            return qty
+        px_safe = max(abs(float(raw_px)), spec.tick_size, 1e-6)
+        if sizing_mode == "fixed notional":
+            est = fixed_notional / px_safe
+            return max(1, int(round(est)))
+        # Fixed Dollar Risk or Percent Equity Risk
+        if sl_usd is not None and sl_usd > 0.0:
+            per_contract_risk = sl_usd
+        elif sl_pct is not None and sl_pct > 0.0:
+            per_contract_risk = px_safe * (sl_pct / 100.0) * point_val
+        else:
+            per_contract_risk = px_safe * 0.01 * point_val
+        if per_contract_risk <= 1e-9:
+            return qty
+        budget = fixed_dollar_risk if sizing_mode == "fixed dollar risk" else max(0.0, running_equity * (percent_equity_risk / 100.0))
+        return max(1, int(round(budget / per_contract_risk))) if budget > 0.0 else 1
+
     def _record_exit(exit_bar_idx: int, raw_exit_price: float, reason: str) -> None:
-        nonlocal period_realized_pnl, period_locked
+        nonlocal period_realized_pnl, period_locked, running_equity
+        eff_qty = max(1, pos_qty)
         exit_fill = raw_exit_price - slip_price_delta if pos == 1 else raw_exit_price + slip_price_delta
         raw_points = (raw_exit_price - raw_entry_price) if pos == 1 else (raw_entry_price - raw_exit_price)
-        gross_pnl = raw_points * point_val * qty
-        net_pnl = gross_pnl - slip_cost_const - commission_const
+        gross_pnl = raw_points * point_val * eff_qty
+        slip_cost = (2.0 * slip_price_delta) * point_val * eff_qty
+        comm_cost = cfg.round_trip_commission * eff_qty
+        net_pnl = gross_pnl - slip_cost - comm_cost
+        running_equity += net_pnl
 
         if has_periodic_limits:
             period_realized_pnl += net_pnl
@@ -1130,24 +1212,25 @@ def run_bar_close_backtest(
             if periodic_sl is not None and period_realized_pnl <= -periodic_sl:
                 period_locked = True
 
-        trades.append(
-            TradeRecord(
-                symbol=spec.symbol,
-                side="Long" if pos == 1 else "Short",
-                entry_time=pd.Timestamp(raw_ts[entry_idx]).strftime("%Y-%m-%d %H:%M:%S"),
-                exit_time=pd.Timestamp(raw_ts[exit_bar_idx]).strftime("%Y-%m-%d %H:%M:%S"),
-                entry_price=round(entry_price, 6),
-                exit_price=round(exit_fill, 6),
-                qty=qty,
-                gross_pnl=round(gross_pnl, 2),
-                slippage_cost=round(slip_cost_const, 2),
-                commission=round(commission_const, 2),
-                net_pnl=round(net_pnl, 2),
-                exit_reason=reason,
-                bars_held=max(1, exit_bar_idx - entry_idx),
-                is_oos=is_oos,
+        if entry_idx >= min_entry_idx:
+            trades.append(
+                TradeRecord(
+                    symbol=spec.symbol,
+                    side="Long" if pos == 1 else "Short",
+                    entry_time=pd.Timestamp(raw_ts[entry_idx]).strftime("%Y-%m-%d %H:%M:%S"),
+                    exit_time=pd.Timestamp(raw_ts[exit_bar_idx]).strftime("%Y-%m-%d %H:%M:%S"),
+                    entry_price=round(entry_price, 6),
+                    exit_price=round(exit_fill, 6),
+                    qty=eff_qty,
+                    gross_pnl=round(gross_pnl, 2),
+                    slippage_cost=round(slip_cost, 2),
+                    commission=round(comm_cost, 2),
+                    net_pnl=round(net_pnl, 2),
+                    exit_reason=reason,
+                    bars_held=max(1, exit_bar_idx - entry_idx),
+                    is_oos=is_oos,
+                )
             )
-        )
 
     i = 1
     e_ptr = 0
@@ -1194,7 +1277,21 @@ def run_bar_close_backtest(
         if pending_exit_reason is not None and pos != 0:
             _record_exit(i, o, pending_exit_reason)
             pos = 0
+            pos_qty = 0
+            current_entries = 0
+            pending_add = 0
             pending_exit_reason = None
+
+        if pending_add != 0 and pos == pending_add and current_entries < max_pyramids:
+            if not (use_session_close and bar_hhmm[i] >= close_hhmm) and not period_locked:
+                add_qty = _resolve_entry_qty(o)
+                add_fill = (o + slip_price_delta) if pos == 1 else (o - slip_price_delta)
+                new_total = pos_qty + add_qty
+                raw_entry_price = ((raw_entry_price * pos_qty) + (o * add_qty)) / new_total
+                entry_price = ((entry_price * pos_qty) + (add_fill * add_qty)) / new_total
+                pos_qty = new_total
+                current_entries += 1
+            pending_add = 0
 
         if pending_entry != 0 and pos == 0:
             if use_session_close and bar_hhmm[i] >= close_hhmm:
@@ -1203,6 +1300,8 @@ def run_bar_close_backtest(
                 pending_entry = 0
             else:
                 pos = pending_entry
+                pos_qty = _resolve_entry_qty(o)
+                current_entries = 1
                 entry_idx = i
                 raw_entry_price = o
                 entry_price = (o + slip_price_delta) if pos == 1 else (o - slip_price_delta)
@@ -1224,20 +1323,21 @@ def run_bar_close_backtest(
             exit_reason: Optional[str] = None
 
             # Update favorable extreme on bar close (strictly bar-close execution rule)
+            eff_q = max(1, pos_qty)
             if pos == 1:
                 if c > peak_fav_price:
                     peak_fav_price = c
                 unrealized_pct = ((c - entry_price) / entry_price) * 100.0
-                unrealized_dollars = (c - entry_price) * point_val * qty
+                unrealized_dollars = (c - entry_price) * point_val * eff_q
                 trail_dd_pct = ((peak_fav_price - c) / peak_fav_price) * 100.0 if peak_fav_price > 0 else 0.0
-                trail_dd_dollars = (peak_fav_price - c) * point_val * qty
+                trail_dd_dollars = (peak_fav_price - c) * point_val * eff_q
             else:
                 if c < peak_fav_price:
                     peak_fav_price = c
                 unrealized_pct = ((entry_price - c) / entry_price) * 100.0
-                unrealized_dollars = (entry_price - c) * point_val * qty
+                unrealized_dollars = (entry_price - c) * point_val * eff_q
                 trail_dd_pct = ((c - peak_fav_price) / peak_fav_price) * 100.0 if peak_fav_price > 0 else 0.0
-                trail_dd_dollars = (c - peak_fav_price) * point_val * qty
+                trail_dd_dollars = (c - peak_fav_price) * point_val * eff_q
 
             # Evaluate Periodic PT/SL, PT, SL, Trail, MaxHold, MaxHoldInProfit, and Signal Exits strictly ON BAR CLOSE
             if has_periodic_limits and periodic_pt is not None and (period_realized_pnl + unrealized_dollars) >= periodic_pt:
@@ -1279,8 +1379,16 @@ def run_bar_close_backtest(
             if i == n - 1:
                 _record_exit(i, c, "EndOfData_BarClose")
                 pos = 0
+                pos_qty = 0
+                current_entries = 0
                 i += 1
                 continue
+
+            # Pyramiding: if no exit triggered and under max_pyramids, queue same-direction add
+            if use_pyramiding and current_entries < max_pyramids and i < n - 1 and not period_locked:
+                if not (use_session_close and (bar_hhmm[i] >= close_hhmm or bar_day_keys[i + 1] != bar_day_keys[i])):
+                    if (pos == 1 and long_entries[i]) or (pos == -1 and short_entries[i]):
+                        pending_add = pos
 
             i += 1
             continue

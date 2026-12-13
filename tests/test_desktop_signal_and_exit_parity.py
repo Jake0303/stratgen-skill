@@ -250,3 +250,147 @@ def test_codegen_transpiles_new_indicators():
     assert "AdaptiveMovAvg(" in ts["code"]
     assert "MACDDiff(" in ts["code"]
     assert 'self._ind("KAMA"' in py["code"]
+
+
+def test_position_sizing_modes_exact_qty():
+    n = 40
+    dates = pd.bdate_range("2024-01-02", periods=n)
+    close = np.full(n, 500.0)
+    close[10:15] = np.linspace(500.0, 520.0, 5)
+    close[15:] = 520.0
+    df = pd.DataFrame(
+        {"Date": dates, "Open": close, "High": close + 1.0, "Low": close - 1.0, "Close": close, "Volume": np.full(n, 1000.0)}
+    )
+    entries = np.zeros(n, dtype=bool)
+    exits = np.zeros(n, dtype=bool)
+    entries[9] = True
+    exits[14] = True
+    pre = {"long_entries": entries, "short_entries": np.zeros(n, dtype=bool), "long_exits": exits, "short_exits": np.zeros(n, dtype=bool)}
+
+    # 1. Fixed Notional: $10,000 / $500 = 20 shares
+    res_notional = run_bar_close_backtest(
+        df, "SPY",
+        settings=StratGenSettings(position_sizing_mode="Fixed Notional", fixed_notional=10000.0, stop_loss_pct=None, profit_target_pct=None, slippage_ticks=0.0, round_trip_commission=0.0),
+        precomputed_signals=pre,
+    )
+    assert res_notional["trades"][0]["qty"] == 20
+
+    # 2. Fixed Dollar Risk: $2,000 budget / $500 SL per contract = 4 contracts
+    res_fdr = run_bar_close_backtest(
+        df, "ES",
+        settings=StratGenSettings(position_sizing_mode="Fixed Dollar Risk", fixed_dollar_risk=2000.0, stop_loss_dollars=500.0, stop_loss_pct=None, profit_target_pct=None, slippage_ticks=0.0, round_trip_commission=0.0),
+        precomputed_signals=pre,
+    )
+    assert res_fdr["trades"][0]["qty"] == 4
+
+    # 3. Percent Equity Risk: 3% of $100,000 = $3,000 / $500 SL = 6 contracts
+    res_per = run_bar_close_backtest(
+        df, "ES",
+        settings=StratGenSettings(position_sizing_mode="Percent Equity Risk", percent_equity_risk=3.0, stop_loss_dollars=500.0, stop_loss_pct=None, profit_target_pct=None, slippage_ticks=0.0, round_trip_commission=0.0),
+        precomputed_signals=pre,
+    )
+    assert res_per["trades"][0]["qty"] == 6
+
+
+def test_pyramiding_accumulates_lots_and_exits_all():
+    n = 40
+    dates = pd.bdate_range("2024-01-02", periods=n)
+    close = np.full(n, 5000.0)
+    close[10:20] = np.linspace(5000.0, 5020.0, 10)
+    close[20:] = 5020.0
+    df = pd.DataFrame(
+        {"Date": dates, "Open": close, "High": close + 1.0, "Low": close - 1.0, "Close": close, "Volume": np.full(n, 1000.0)}
+    )
+    entries = np.zeros(n, dtype=bool)
+    exits = np.zeros(n, dtype=bool)
+    entries[9] = True   # initial entry (lot 1)
+    entries[11] = True  # pyramid add (lot 2)
+    entries[13] = True  # pyramid add (lot 3)
+    entries[15] = True  # capped by max_pyramid_entries=3
+    exits[18] = True    # exit all 3 lots
+    pre = {"long_entries": entries, "short_entries": np.zeros(n, dtype=bool), "long_exits": exits, "short_exits": np.zeros(n, dtype=bool)}
+
+    res = run_bar_close_backtest(
+        df, "ES",
+        settings=StratGenSettings(
+            position_entry_mode="Pyramiding",
+            max_pyramid_entries=3,
+            stop_loss_pct=None,
+            profit_target_pct=None,
+            slippage_ticks=0.0,
+            round_trip_commission=0.0,
+        ),
+        precomputed_signals=pre,
+    )
+    assert len(res["trades"]) == 1
+    assert res["trades"][0]["qty"] == 3
+
+
+def test_periodic_pct_governor_and_selectable_goal_metric_and_nt8_path(tmp_path):
+    # Periodic % PT: 0.4% of $100,000 = $400 daily target
+    dates = []
+    for d in pd.bdate_range("2025-01-06", periods=5):
+        for h in range(9, 17):
+            dates.append(d + pd.Timedelta(hours=h))
+    n = len(dates)
+    close = np.full(n, 5000.0)
+    close[1:8] = np.linspace(5000.0, 5030.0, 7)
+    close[8:] = 5030.0
+    df = pd.DataFrame(
+        {"Date": dates, "Open": close, "High": close + 1.0, "Low": close - 1.0, "Close": close, "Volume": np.full(n, 1000.0)}
+    )
+    entries = np.zeros(n, dtype=bool)
+    entries[1] = True
+    res = run_bar_close_backtest(
+        df, "ES",
+        settings=StratGenSettings(
+            stop_loss_pct=None,
+            profit_target_pct=None,
+            periodic_risk_period="Daily",
+            periodic_profit_target_pct=0.4,
+            slippage_ticks=0.0,
+            round_trip_commission=0.0,
+        ),
+        precomputed_signals={"long_entries": entries, "short_entries": np.zeros(n, dtype=bool), "long_exits": np.zeros(n, dtype=bool), "short_exits": np.zeros(n, dtype=bool)},
+    )
+    assert any(t["exit_reason"] == "DailyProfitTarget_BarClose" for t in res["trades"])
+
+    # Selectable goal metric in discover_strategies
+    df2 = _make_ohlcv(160)
+    disc = discover_strategies(
+        df=df2,
+        symbol="ES",
+        entry_signals=["KAMA", "CCI"],
+        sl_dollars_grid=[1000.0],
+        pt_dollars_grid=[2000.0],
+        goal_metric="ProfitFactor",
+        goal_value=1.0,
+        max_rule_combinations=4,
+        min_trades=1,
+        top_n=2,
+    )
+    assert len(disc["top_strategies"]) > 0
+
+    # Persistent settings & direct NT8 strategy path save via router
+    from stratgen_skill.router import StratGenRouter
+    router = StratGenRouter(workspace_dir=tmp_path / "ws")
+    nt_dir = tmp_path / "NT8Strategies"
+    upd = router.dispatch("update_stratgen_settings", {
+        "position_sizing_mode": "Fixed Dollar Risk",
+        "fixed_dollar_risk": 1500.0,
+        "goal_metric": "Sharpe",
+        "goal_value": 1.5,
+        "incubation_period_months": 6,
+        "oos_percent": 40,
+        "ninja_strategies_path": str(nt_dir),
+    })
+    assert upd["settings"]["goal_metric"] == "Sharpe"
+    assert upd["settings"]["incubation_period_months"] == 6
+    assert upd["settings"]["oos_percent"] == 40
+    exp = router.dispatch("generate_ninjatrader_code", {
+        "symbol": "ES",
+        "timeframe": "Daily",
+        "long_entry_expression": "Close > KAMA(10)",
+    })
+    assert "saved_ninja_path" in exp
+    assert (nt_dir / f"{exp['strategy_name']}.cs").exists()

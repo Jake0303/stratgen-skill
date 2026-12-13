@@ -14,6 +14,8 @@ from stratgen_skill.config import StratGenSettings
 from stratgen_skill.engine.backtester import (
     TradeRecord,
     compute_performance_metrics,
+    extract_goal_metric_value,
+    is_lower_better_goal_metric,
     prepare_backtest_context,
     run_bar_close_backtest,
 )
@@ -554,6 +556,8 @@ def discover_strategies(
     disable_regular_sl: bool = False,
     disable_regular_pt: bool = False,
     min_ret_dd: float = 2.0,
+    goal_metric: Optional[str] = None,
+    goal_value: Optional[float] = None,
     max_dd_dollars: Optional[float] = None,
     max_dd_pct: Optional[float] = None,
     top_n: int = 10,
@@ -572,6 +576,9 @@ def discover_strategies(
     cfg = deepcopy(settings or StratGenSettings())
     if periodic_risk_period:
         cfg.periodic_risk_period = periodic_risk_period
+    eff_goal_metric = str(goal_metric or getattr(cfg, "goal_metric", "RetDD") or "RetDD")
+    eff_goal_value = goal_value if goal_value is not None else getattr(cfg, "goal_value", None)
+    lower_is_better = is_lower_better_goal_metric(eff_goal_metric)
     candidates = generate_candidate_rule_sets(
         entry_signals=entry_signals,
         price_source=price_source,
@@ -762,10 +769,22 @@ def discover_strategies(
                                 total_backtests += 1
                                 m = res["metrics"]
                                 enough_trades = m["trades_count"] >= min_trades
-                                passed = bool(m["passed_gate"] and enough_trades)
+                                gm_val = extract_goal_metric_value(m, eff_goal_metric)
+                                if eff_goal_metric.strip().lower() == "retdd" and eff_goal_value is None:
+                                    passed = bool(m["passed_gate"] and enough_trades)
+                                else:
+                                    thresh = float(eff_goal_value) if eff_goal_value is not None else float(min_ret_dd)
+                                    goal_ok = (gm_val <= thresh) if lower_is_better else (gm_val >= thresh)
+                                    dd_ok = True
+                                    if max_dd_dollars is not None and float(max_dd_dollars) > 0:
+                                        dd_ok = float(m["max_drawdown"]) < float(max_dd_dollars)
+                                    elif max_dd_pct is not None and float(max_dd_pct) > 0:
+                                        dd_ok = float(m["max_drawdown_pct"]) <= float(max_dd_pct)
+                                    passed = bool(goal_ok and dd_ok and enough_trades)
+                                score = (-gm_val if lower_is_better else gm_val) if enough_trades else -1e9
                                 rank_key = (
                                     1 if passed else 0,
-                                    float(m["ret_dd"]) if enough_trades else -999.0,
+                                    float(score),
                                     float(m["net_profit"]) if enough_trades else -1e9,
                                 )
                                 if rank_key > best_key:

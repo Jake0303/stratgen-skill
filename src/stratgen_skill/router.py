@@ -329,7 +329,18 @@ class StratGenRouter:
             "daily_stop_loss_dollars",
             "weekly_profit_target_dollars",
             "weekly_stop_loss_dollars",
+            "periodic_profit_target_pct",
+            "periodic_stop_loss_pct",
             "periodic_risk_period",
+            "position_sizing_mode",
+            "fixed_dollar_risk",
+            "percent_equity_risk",
+            "fixed_notional",
+            "position_entry_mode",
+            "max_pyramid_entries",
+            "pyramiding_exit_mode",
+            "goal_metric",
+            "goal_value",
             "principal_account_size",
             "contracts",
             "max_dd_dollars",
@@ -411,8 +422,8 @@ class StratGenRouter:
         entry_signals = list(args.get("entry_signals") or self.settings.active_entry_signals)
         exit_signals = list(args.get("exit_signals") or [])
         price_source = str(args.get("price_source", "Close"))
-        entry_rule_count = int(args.get("entry_rule_count", 2))
-        exit_rule_count = int(args.get("exit_rule_count", 1))
+        entry_rule_count = int(args.get("entry_rule_count", self.settings.num_entry_rules))
+        exit_rule_count = int(args.get("exit_rule_count", self.settings.num_exit_rules))
         direction = str(args.get("direction", "Both"))
         top_n = int(args.get("top_n", 10))
 
@@ -433,7 +444,18 @@ class StratGenRouter:
             "daily_stop_loss_dollars",
             "weekly_profit_target_dollars",
             "weekly_stop_loss_dollars",
+            "periodic_profit_target_pct",
+            "periodic_stop_loss_pct",
             "periodic_risk_period",
+            "position_sizing_mode",
+            "fixed_dollar_risk",
+            "percent_equity_risk",
+            "fixed_notional",
+            "position_entry_mode",
+            "max_pyramid_entries",
+            "pyramiding_exit_mode",
+            "goal_metric",
+            "goal_value",
             "principal_account_size",
             "contracts",
             "max_dd_dollars",
@@ -511,11 +533,13 @@ class StratGenRouter:
                 disable_regular_sl=disable_regular_sl,
                 disable_regular_pt=disable_regular_pt,
                 min_ret_dd=float(args.get("min_ret_dd", trial_cfg.min_ret_dd)),
+                goal_metric=args.get("goal_metric", trial_cfg.goal_metric),
+                goal_value=args.get("goal_value", trial_cfg.goal_value),
                 max_dd_dollars=args.get("max_dd_dollars", trial_cfg.max_dd_dollars),
                 max_dd_pct=args.get("max_dd_pct"),
                 top_n=top_n,
                 max_rule_combinations=int(args.get("max_rule_combinations", 120)),
-                min_trades=int(args.get("min_trades", 5)),
+                min_trades=int(args.get("min_trades", trial_cfg.min_trades)),
             )
             per_sym_results.append(res_i)
 
@@ -1481,7 +1505,7 @@ class StratGenRouter:
                 export_cfg.exit_on_session_close = bool(gr["exit_on_session_close"])
             if gr.get("session_close_time"):
                 export_cfg.session_close_time = str(gr["session_close_time"])
-        return generate_ninjatrader8_code(
+        out = generate_ninjatrader8_code(
             name,
             sym,
             rules,
@@ -1492,6 +1516,19 @@ class StratGenRouter:
             wfo_windows_short=wf_s,
             timeframe=tf,
         )
+        nt_dir = args.get("ninja_strategies_path") or export_cfg.ninja_strategies_path
+        if nt_dir and out.get("code"):
+            try:
+                from pathlib import Path
+                target_dir = Path(str(nt_dir)).expanduser()
+                target_dir.mkdir(parents=True, exist_ok=True)
+                fname = f"{out.get('strategy_name', name)}.cs"
+                saved = target_dir / fname
+                saved.write_text(str(out["code"]), encoding="utf-8")
+                out["saved_ninja_path"] = str(saved)
+            except Exception as ex:
+                out["saved_ninja_error"] = str(ex)
+        return out
 
     def _tool_generate_tradestation_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name, sym, tf, rules, mode, wf_win, _, _ = self._resolve_export_context(args)

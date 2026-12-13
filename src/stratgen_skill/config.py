@@ -84,6 +84,13 @@ class StratGenSettings:
     # Account & Risk Defaults
     principal_account_size: float = 100_000.0
     contracts: int = 1
+    position_sizing_mode: str = "Fixed Size"  # "Fixed Size" | "Fixed Dollar Risk" | "Percent Equity Risk" | "Fixed Notional"
+    fixed_dollar_risk: float = 1_000.0
+    percent_equity_risk: float = 1.0
+    fixed_notional: float = 10_000.0
+    position_entry_mode: str = "Single Entry"  # "Single Entry" | "Pyramiding"
+    max_pyramid_entries: int = 3
+    pyramiding_exit_mode: str = "Exit All"
     stop_loss_pct: Optional[float] = 1.5
     profit_target_pct: Optional[float] = 3.0
     trailing_stop_pct: Optional[float] = None
@@ -98,16 +105,33 @@ class StratGenSettings:
     daily_stop_loss_dollars: Optional[float] = None
     weekly_profit_target_dollars: Optional[float] = None
     weekly_stop_loss_dollars: Optional[float] = None
+    periodic_profit_target_pct: Optional[float] = None
+    periodic_stop_loss_pct: Optional[float] = None
     periodic_risk_period: str = "Monthly"  # "Daily" | "Weekly" | "Monthly"
 
-    # Intraday Session Controls
+    # Intraday Session & Timezone Controls
     exit_on_session_close: bool = False
     session_close_time: str = "15:30"
+    time_zone: str = "America/New_York"
 
-    # 5-Pillar Default Pass Gates
+    # 5-Pillar Default Pass Gates & Selectable Goal Metric
+    goal_metric: str = "RetDD"  # RetDD | Sharpe | Sortino | NetProfitDollar | NetProfitPercent | Cagr | WinRate | ProfitFactor | DrawdownDollar | DrawdownPercent | Expectancy
+    goal_value: Optional[float] = None
     min_ret_dd: float = 2.0
     max_dd_pct_of_principal: float = 10.0
     max_dd_dollars: Optional[float] = None
+    num_entry_rules: int = 2
+    num_exit_rules: int = 1
+    optimization_ceiling_limit: int = 1000
+    min_trades: int = 5
+    oos_percent: int = 50
+    wf_in_sample_days: int = 365
+    wf_out_sample_days: int = 365
+    wf_start_date: Optional[str] = None
+    wf_end_date: Optional[str] = None
+    incubation_period_months: int = 9
+    ninja_strategies_path: Optional[str] = None
+    debug_mode: bool = False
     pillar2_years: float = 2.0
     pillar3_years: float = 7.0
     pillar4_mc_simulations: int = 1000
