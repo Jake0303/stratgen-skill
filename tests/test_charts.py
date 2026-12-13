@@ -43,6 +43,26 @@ def test_generate_all_three_interactive_charts(tmp_path: Path):
     assert "<canvas" in eq_html
     assert "requestAnimationFrame" in eq_html
     assert "Marked To Market" in eq_html
+    for label in (
+        "Closed-Trade Max DD",
+        "Open-Trade Max DD",
+        "Trading Costs",
+        "Long vs. Short Profit",
+        "Sortino",
+        "CAGR / Calmar",
+        "DD Recovery Time",
+        "Consecutive Streaks",
+        "Biggest Win Trade",
+        "Biggest Loss Trade",
+        "Biggest Win Day",
+        "Biggest Loss Day",
+        "Biggest Win Month",
+        "Biggest Loss Month",
+    ):
+        assert label in eq_html, f"Missing '{label}' in equity chart HTML"
+    assert "open_trade_max_drawdown" in eq_res["metrics_displayed"]
+    assert "sortino" in eq_res["metrics_displayed"]
+    assert "calmar" in eq_res["metrics_displayed"]
 
     # 2. Interactive OHLCV Visual Trades (Zero-CDN HiDPI Canvas)
     tr_res = router.dispatch("generate_trades_chart", {"source": "walkforward", "include_html": True})
@@ -55,6 +75,8 @@ def test_generate_all_three_interactive_charts(tmp_path: Path):
     assert "cdn.jsdelivr.net" not in tr_html
     assert "<canvas" in tr_html
     assert "Trade Ledger" in tr_html
+    for label in ("Closed DD:", "Open DD:", "Costs:", "Long/Short:", "Sortino:", "CAGR:", "Calmar:", "DD Recovery:", "Streaks:"):
+        assert label in tr_html, f"Missing '{label}' in trades chart HTML"
 
     # 3. Animated Monte Carlo Fan Chart (Zero-CDN HiDPI Canvas)
     mc_res = router.dispatch("generate_monte_carlo_chart", {"include_html": True})

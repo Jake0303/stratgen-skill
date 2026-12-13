@@ -892,9 +892,33 @@ class StratGenRouter:
             "status": "success",
             "pillar": 3,
             "passed_pillar3": m["passed_gate"],
+            "oos_net_profit": m["net_profit"],
             "oos_ret_dd": m["ret_dd"],
             "oos_max_drawdown": m["max_drawdown"],
             "oos_max_drawdown_pct": m["max_drawdown_pct"],
+            "oos_closed_trade_max_drawdown": m.get("closed_trade_max_drawdown", m["max_drawdown"]),
+            "oos_closed_trade_max_drawdown_pct": m.get("closed_trade_max_drawdown_pct", m["max_drawdown_pct"]),
+            "oos_open_trade_max_drawdown": m.get("open_trade_max_drawdown", m["max_drawdown"]),
+            "oos_open_trade_max_drawdown_pct": m.get("open_trade_max_drawdown_pct", m["max_drawdown_pct"]),
+            "oos_total_commission": m.get("total_commission", 0.0),
+            "oos_total_slippage": m.get("total_slippage", 0.0),
+            "oos_total_trading_costs": m.get("total_trading_costs", 0.0),
+            "oos_long_profit": m.get("long_profit", 0.0),
+            "oos_short_profit": m.get("short_profit", 0.0),
+            "oos_sharpe": m.get("sharpe", 0.0),
+            "oos_sortino": m.get("sortino", 0.0),
+            "oos_cagr_pct": m.get("cagr_pct", 0.0),
+            "oos_calmar": m.get("calmar", 0.0),
+            "oos_biggest_winning_trade": m.get("biggest_winning_trade", 0.0),
+            "oos_biggest_losing_trade": m.get("biggest_losing_trade", 0.0),
+            "oos_biggest_winning_day": m.get("biggest_winning_day", 0.0),
+            "oos_biggest_losing_day": m.get("biggest_losing_day", 0.0),
+            "oos_biggest_winning_month": m.get("biggest_winning_month", 0.0),
+            "oos_biggest_losing_month": m.get("biggest_losing_month", 0.0),
+            "oos_dd_recovery_days": m.get("dd_recovery_days", 0),
+            "oos_dd_recovery_time": m.get("dd_recovery_time", "0 days"),
+            "oos_max_consecutive_wins": m.get("max_consecutive_wins", 0),
+            "oos_max_consecutive_losses": m.get("max_consecutive_losses", 0),
             "oos_trades_count": m["trades_count"],
             "gate_reasons": m["gate_reasons"],
             "next_step": "Proceed to Pillar 4 (run_monte_carlo_analysis with simulations=1000, oos_only=true)" if m["passed_gate"] else "Try run_separate_long_short_walkforward (independent Long-Only + Short-Only WFO -> Combine L+S) or refine rules in Pillar 1.",
@@ -995,6 +1019,8 @@ class StratGenRouter:
             max_dd_pct_of_principal=(
                 args.get("max_dd_pct") if args.get("max_dd_pct") is not None else trial_cfg.max_dd_pct_of_principal
             ),
+            df=df,
+            symbol=symbol,
         )
 
         combined_rules = {
@@ -1192,6 +1218,8 @@ class StratGenRouter:
             principal_account_size=locked_cfg.principal_account_size,
             min_ret_dd=0.0,  # Pillar 5B graduation check: profitable on blind 6-month holdout
             max_dd_pct_of_principal=locked_cfg.max_dd_pct_of_principal,
+            df=slice_df,
+            symbol=symbol,
         )
         profitable = blind_metrics["net_profit"] > 0 and blind_metrics["max_drawdown_pct"] <= locked_cfg.max_dd_pct_of_principal
         self.holdout_lock["consumed"] = True
@@ -1512,8 +1540,30 @@ class StratGenRouter:
             "metrics_displayed": {
                 "net_profit": metrics.get("net_profit"),
                 "max_drawdown": metrics.get("max_drawdown"),
+                "closed_trade_max_drawdown": metrics.get("closed_trade_max_drawdown", metrics.get("max_drawdown")),
+                "closed_trade_max_drawdown_pct": metrics.get("closed_trade_max_drawdown_pct", metrics.get("max_drawdown_pct")),
+                "open_trade_max_drawdown": metrics.get("open_trade_max_drawdown", metrics.get("max_drawdown")),
+                "open_trade_max_drawdown_pct": metrics.get("open_trade_max_drawdown_pct", metrics.get("max_drawdown_pct")),
+                "total_commission": metrics.get("total_commission"),
+                "total_slippage": metrics.get("total_slippage"),
+                "total_trading_costs": metrics.get("total_trading_costs"),
+                "long_profit": metrics.get("long_profit"),
+                "short_profit": metrics.get("short_profit"),
                 "ret_dd": metrics.get("ret_dd"),
                 "sharpe": metrics.get("sharpe"),
+                "sortino": metrics.get("sortino"),
+                "cagr_pct": metrics.get("cagr_pct"),
+                "calmar": metrics.get("calmar"),
+                "biggest_winning_trade": metrics.get("biggest_winning_trade"),
+                "biggest_losing_trade": metrics.get("biggest_losing_trade"),
+                "biggest_winning_day": metrics.get("biggest_winning_day"),
+                "biggest_losing_day": metrics.get("biggest_losing_day"),
+                "biggest_winning_month": metrics.get("biggest_winning_month"),
+                "biggest_losing_month": metrics.get("biggest_losing_month"),
+                "dd_recovery_days": metrics.get("dd_recovery_days"),
+                "dd_recovery_time": metrics.get("dd_recovery_time"),
+                "max_consecutive_wins": metrics.get("max_consecutive_wins"),
+                "max_consecutive_losses": metrics.get("max_consecutive_losses"),
             },
         }
         if args.get("include_html", False):
@@ -1521,14 +1571,21 @@ class StratGenRouter:
         return resp
 
     def _tool_generate_trades_chart(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        src, trades, _, is_wfo = self._resolve_chart_source(args.get("source", "auto"))
+        src, trades, metrics, is_wfo = self._resolve_chart_source(args.get("source", "auto"))
         if not src or not trades:
             return {"status": "error", "error": "No backtest or walk-forward trades available to plot on OHLCV."}
         symbol = src["symbol"]
         tf = src.get("timeframe", self.settings.active_timeframe)
         df = self.data.load_bars(symbol=symbol, timeframe=tf)
         title = args.get("title") or (f"{symbol} Walk-Forward Trades" if is_wfo else f"{symbol} Backtest Trades")
-        html_str = build_ohlcv_trades_html(df=df, trades=trades, symbol=symbol, title=title)
+        html_str = build_ohlcv_trades_html(
+            df=df,
+            trades=trades,
+            symbol=symbol,
+            title=title,
+            metrics=metrics,
+            starting_equity=self.settings.principal_account_size,
+        )
         fname = args.get("filename") or f"{symbol.lower()}_{'wfo' if is_wfo else 'bt'}_trades.html"
         out_path = save_chart_html(self.workspace_dir, fname, html_str, destination_path=args.get("destination_path"))
         if args.get("open_in_browser", False):

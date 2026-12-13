@@ -188,21 +188,32 @@ class PortfolioManager:
             html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>StratGen Portfolio Equity Curve</title>
 <style>body{{background:#0b1020;color:#e6edf7;font-family:system-ui,sans-serif;padding:24px}}
-.card{{background:#131b31;border:1px solid #263355;border-radius:12px;padding:20px;max-width:960px;margin:auto}}
-.kpis{{display:flex;gap:24px;margin-bottom:16px}} .kpi strong{{font-size:20px;color:#38bdf8}}</style>
+.card{{background:#131b31;border:1px solid #263355;border-radius:12px;padding:20px;max-width:1040px;margin:auto}}
+.kpis{{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:16px}}
+.kpi{{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px}}
+.kpi div{{font-size:10px;color:#94a3b8;text-transform:uppercase}}
+.kpi strong{{font-size:14px;color:#38bdf8}}
+.kpi small{{display:block;font-size:10px;color:#94a3b8;margin-top:2px}}</style>
 </head><body><div class="card"><h2>StratGen Combined Portfolio Equity</h2>
 <div class="kpis">
-<div class="kpi"><div>Net Profit</div><strong>${metrics['net_profit']:,.2f}</strong></div>
-<div class="kpi"><div>Max Drawdown</div><strong>${metrics['max_drawdown']:,.2f} ({metrics['max_drawdown_pct']}%)</strong></div>
-<div class="kpi"><div>Ret/DD</div><strong>{metrics['ret_dd']}</strong></div>
-<div class="kpi"><div>Sharpe</div><strong>{metrics['sharpe']}</strong></div>
+<div class="kpi"><div>Net Profit</div><strong>${metrics['net_profit']:,.2f}</strong><small>Ret/DD {metrics['ret_dd']}</small></div>
+<div class="kpi"><div>Closed-Trade Max DD</div><strong>${metrics['closed_trade_max_drawdown']:,.2f}</strong><small>{metrics['closed_trade_max_drawdown_pct']}%</small></div>
+<div class="kpi"><div>Open-Trade Max DD</div><strong>${metrics['open_trade_max_drawdown']:,.2f}</strong><small>{metrics['open_trade_max_drawdown_pct']}%</small></div>
+<div class="kpi"><div>Sharpe / Sortino</div><strong>{metrics['sharpe']} / {metrics['sortino']}</strong></div>
+<div class="kpi"><div>CAGR / Calmar</div><strong>{metrics['cagr_pct']}% / {metrics['calmar']}</strong></div>
+<div class="kpi"><div>Trading Costs</div><strong>${metrics['total_trading_costs']:,.2f}</strong><small>Comm ${metrics['total_commission']:,.2f} · Slip ${metrics['total_slippage']:,.2f}</small></div>
+<div class="kpi"><div>Long vs. Short Profit</div><strong>${metrics['long_profit']:,.2f} / ${metrics['short_profit']:,.2f}</strong><small>L: {metrics['long_trades_count']} · S: {metrics['short_trades_count']}</small></div>
+<div class="kpi"><div>DD Recovery Time</div><strong>{metrics['dd_recovery_time']}</strong></div>
+<div class="kpi"><div>Consecutive Streaks</div><strong>{metrics['max_consecutive_wins']}W / {metrics['max_consecutive_losses']}L</strong></div>
+<div class="kpi"><div>Biggest Win T / D / M</div><strong>${metrics['biggest_winning_trade']:,.2f}</strong><small>D: ${metrics['biggest_winning_day']:,.2f} · M: ${metrics['biggest_winning_month']:,.2f}</small></div>
+<div class="kpi"><div>Biggest Loss T / D / M</div><strong>${metrics['biggest_losing_trade']:,.2f}</strong><small>D: ${metrics['biggest_losing_day']:,.2f} · M: ${metrics['biggest_losing_month']:,.2f}</small></div>
 </div>
-<canvas id="c" width="900" height="360"></canvas>
+<canvas id="c" width="980" height="360"></canvas>
 <script>
 const vals={eq_vals}; const ctx=document.getElementById('c').getContext('2d');
 const min=Math.min(...vals), max=Math.max(...vals), span=Math.max(1,max-min);
 ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2; ctx.beginPath();
-vals.forEach((v,i)=>{{const x=(i/(Math.max(1,vals.length-1)))*880+10; const y=340-((v-min)/span)*310; i?ctx.lineTo(x,y):ctx.moveTo(x,y);}});
+vals.forEach((v,i)=>{{const x=(i/(Math.max(1,vals.length-1)))*960+10; const y=340-((v-min)/span)*310; i?ctx.lineTo(x,y):ctx.moveTo(x,y);}});
 ctx.stroke();
 </script></div></body></html>"""
             html_file.write_text(html, encoding="utf-8")
@@ -214,8 +225,30 @@ ctx.stroke();
             "net_profit": metrics["net_profit"],
             "max_drawdown": metrics["max_drawdown"],
             "max_drawdown_pct": metrics["max_drawdown_pct"],
+            "closed_trade_max_drawdown": metrics["closed_trade_max_drawdown"],
+            "closed_trade_max_drawdown_pct": metrics["closed_trade_max_drawdown_pct"],
+            "open_trade_max_drawdown": metrics["open_trade_max_drawdown"],
+            "open_trade_max_drawdown_pct": metrics["open_trade_max_drawdown_pct"],
+            "total_commission": metrics["total_commission"],
+            "total_slippage": metrics["total_slippage"],
+            "total_trading_costs": metrics["total_trading_costs"],
+            "long_profit": metrics["long_profit"],
+            "short_profit": metrics["short_profit"],
             "ret_dd": metrics["ret_dd"],
             "sharpe": metrics["sharpe"],
+            "sortino": metrics["sortino"],
+            "cagr_pct": metrics["cagr_pct"],
+            "calmar": metrics["calmar"],
+            "biggest_winning_trade": metrics["biggest_winning_trade"],
+            "biggest_losing_trade": metrics["biggest_losing_trade"],
+            "biggest_winning_day": metrics["biggest_winning_day"],
+            "biggest_losing_day": metrics["biggest_losing_day"],
+            "biggest_winning_month": metrics["biggest_winning_month"],
+            "biggest_losing_month": metrics["biggest_losing_month"],
+            "dd_recovery_days": metrics["dd_recovery_days"],
+            "dd_recovery_time": metrics["dd_recovery_time"],
+            "max_consecutive_wins": metrics["max_consecutive_wins"],
+            "max_consecutive_losses": metrics["max_consecutive_losses"],
             "equity_points": len(metrics["equity_curve"]),
             "equity_curve": metrics["equity_curve"],
             "html_report_path": html_path,

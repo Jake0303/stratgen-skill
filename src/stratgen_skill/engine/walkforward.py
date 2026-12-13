@@ -309,6 +309,8 @@ def run_walkforward(
                 max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
             ),
             max_dd_dollars=eff_max_dd_dollars,
+            df=oos_slice_with_warmup,
+            symbol=symbol,
         )
         window_summaries.append(
             {
@@ -344,6 +346,8 @@ def run_walkforward(
             max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
         ),
         max_dd_dollars=max_dd_dollars_override if max_dd_dollars_override is not None else getattr(cfg, "max_dd_dollars", None),
+        df=wfo_df,
+        symbol=symbol,
     )
 
     fin_sl, fin_pt, fin_p1, fin_p2, fin_msl, fin_mpt = last_best

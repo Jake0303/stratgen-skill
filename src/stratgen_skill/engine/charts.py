@@ -20,6 +20,61 @@ import numpy as np
 import pandas as pd
 
 from stratgen_skill.config import get_instrument_spec
+from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
+
+
+def _fmt_money(val: float, signed: bool = False) -> str:
+    """Format dollar amounts cleanly as '$1,234.56', '-$1,234.56', or '+$1,234.56'."""
+    v = float(val or 0.0)
+    if v < 0:
+        return f"-${abs(v):,.2f}"
+    if signed and v > 0:
+        return f"+${v:,.2f}"
+    return f"${v:,.2f}"
+
+
+def _ensure_full_metrics(
+    metrics: Optional[Dict[str, Any]],
+    trades: List[Dict[str, Any]],
+    df: pd.DataFrame,
+    symbol: str,
+    starting_equity: float = 100_000.0,
+) -> Dict[str, Any]:
+    """Ensure all institutional metrics (open-trade DD, costs, Sortino, CAGR, Calmar, extremes, streaks) are populated."""
+    base = dict(metrics or {})
+    if trades and ("open_trade_max_drawdown" not in base or "sortino" not in base or "dd_recovery_time" not in base):
+        tr_objs: List[TradeRecord] = []
+        for t in trades:
+            if isinstance(t, TradeRecord):
+                tr_objs.append(t)
+            else:
+                tr_objs.append(
+                    TradeRecord(
+                        symbol=str(t.get("symbol", symbol)),
+                        side=str(t.get("side", "Long")),
+                        entry_time=str(t.get("entry_time", "")),
+                        exit_time=str(t.get("exit_time", "")),
+                        entry_price=float(t.get("entry_price", 0.0)),
+                        exit_price=float(t.get("exit_price", 0.0)),
+                        qty=int(t.get("qty", 1)),
+                        gross_pnl=float(t.get("gross_pnl", t.get("net_pnl", 0.0))),
+                        slippage_cost=float(t.get("slippage_cost", 0.0)),
+                        commission=float(t.get("commission", 0.0)),
+                        net_pnl=float(t.get("net_pnl", 0.0)),
+                        exit_reason=str(t.get("exit_reason", "")),
+                        bars_held=int(t.get("bars_held", 1)),
+                        is_oos=bool(t.get("is_oos", False)),
+                    )
+                )
+        computed = compute_performance_metrics(
+            trades=tr_objs,
+            principal_account_size=starting_equity,
+            df=df,
+            symbol=symbol,
+        )
+        for k, v in computed.items():
+            base.setdefault(k, v)
+    return base
 
 
 def _compute_mtm_and_buyhold(
@@ -127,14 +182,43 @@ def build_equity_vs_buyhold_html(
 ) -> str:
     """Zero-CDN animated HiDPI Canvas chart: Strategy Equity (MTM / Closed) vs Buy & Hold."""
     series = _compute_mtm_and_buyhold(df, trades, symbol, starting_equity, contracts)
+    m = _ensure_full_metrics(metrics, trades, df, symbol, starting_equity)
     safe_title = html_lib.escape(title)
-    profit = float(metrics.get("net_profit", 0.0))
-    max_dd = float(metrics.get("max_drawdown", 0.0))
-    sharpe = float(metrics.get("sharpe", 0.0))
-    ret_dd = float(metrics.get("ret_dd", 0.0))
-    win_rate = float(metrics.get("win_rate", 0.0))
-    pf = float(metrics.get("profit_factor", 0.0))
-    n_trades = int(metrics.get("trades_count", len(trades)))
+    profit = float(m.get("net_profit", 0.0))
+    closed_dd = float(m.get("closed_trade_max_drawdown", m.get("max_drawdown", 0.0)))
+    closed_dd_pct = float(m.get("closed_trade_max_drawdown_pct", m.get("max_drawdown_pct", 0.0)))
+    open_dd = float(m.get("open_trade_max_drawdown", closed_dd))
+    open_dd_pct = float(m.get("open_trade_max_drawdown_pct", closed_dd_pct))
+    sharpe = float(m.get("sharpe", 0.0))
+    sortino = float(m.get("sortino", 0.0))
+    cagr_pct = float(m.get("cagr_pct", 0.0))
+    calmar = float(m.get("calmar", 0.0))
+    ret_dd = float(m.get("ret_dd", 0.0))
+    win_rate = float(m.get("win_rate", 0.0))
+    pf = float(m.get("profit_factor", 0.0))
+    n_trades = int(m.get("trades_count", len(trades)))
+    total_comm = float(m.get("total_commission", 0.0))
+    total_slip = float(m.get("total_slippage", 0.0))
+    total_costs = float(m.get("total_trading_costs", total_comm + total_slip))
+    long_profit = float(m.get("long_profit", 0.0))
+    short_profit = float(m.get("short_profit", 0.0))
+    long_cnt = int(m.get("long_trades_count", 0))
+    short_cnt = int(m.get("short_trades_count", 0))
+    best_tr = float(m.get("biggest_winning_trade", 0.0))
+    best_tr_dt = html_lib.escape(str(m.get("biggest_winning_trade_date", "")))
+    worst_tr = float(m.get("biggest_losing_trade", 0.0))
+    worst_tr_dt = html_lib.escape(str(m.get("biggest_losing_trade_date", "")))
+    best_day = float(m.get("biggest_winning_day", 0.0))
+    best_day_dt = html_lib.escape(str(m.get("biggest_winning_day_date", "")))
+    worst_day = float(m.get("biggest_losing_day", 0.0))
+    worst_day_dt = html_lib.escape(str(m.get("biggest_losing_day_date", "")))
+    best_mo = float(m.get("biggest_winning_month", 0.0))
+    best_mo_dt = html_lib.escape(str(m.get("biggest_winning_month_date", "")))
+    worst_mo = float(m.get("biggest_losing_month", 0.0))
+    worst_mo_dt = html_lib.escape(str(m.get("biggest_losing_month_date", "")))
+    dd_rec_time = html_lib.escape(str(m.get("dd_recovery_time", f"{int(m.get('dd_recovery_days', 0))} days")))
+    consec_wins = int(m.get("max_consecutive_wins", 0))
+    consec_losses = int(m.get("max_consecutive_losses", 0))
     variance = series["variance"]
     payload = json.dumps(series)
 
@@ -181,14 +265,15 @@ def build_equity_vs_buyhold_html(
     background: rgba(15,18,24,0.94); border: 1px solid #374151; border-radius: 6px;
     padding: 7px 10px; font-size: 11px; line-height: 1.5; z-index: 10; min-width: 175px;
   }}
-  .stats {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+  .stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); gap: 7px; }}
   .card {{
     background: #1a1d24; border: 1px solid #282e3b; border-radius: 6px;
-    padding: 6px 11px; min-width: 102px; flex: 1 1 102px;
+    padding: 6px 10px;
   }}
-  .k {{ font-size: 10px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; }}
-  .v {{ font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }}
-  .pos {{ color: #66bb6a; }} .neg {{ color: #f87171; }}
+  .k {{ font-size: 9.5px; color: #9ca3af; text-transform: uppercase; letter-spacing: 0.4px; }}
+  .v {{ font-size: 13px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }}
+  .s {{ font-size: 10px; color: #9ca3af; margin-top: 1px; font-variant-numeric: tabular-nums; }}
+  .pos {{ color: #66bb6a; }} .neg {{ color: #f87171; }} .muted {{ color: #cbd5e1; }}
 </style>
 </head>
 <body>
@@ -213,13 +298,21 @@ def build_equity_vs_buyhold_html(
     <div class="tip" id="tip"></div>
   </div>
   <div class="stats">
-    <div class="card"><div class="k">Net Profit</div><div class="v {'pos' if profit >= 0 else 'neg'}">${profit:,.2f}</div></div>
-    <div class="card"><div class="k">Max DD</div><div class="v neg">${max_dd:,.2f}</div></div>
-    <div class="card"><div class="k">Sharpe</div><div class="v">{sharpe:.2f}</div></div>
-    <div class="card"><div class="k">Ret/DD</div><div class="v {'pos' if ret_dd >= 2 else ''}">{ret_dd:.2f}</div></div>
-    <div class="card"><div class="k">Win Rate</div><div class="v">{win_rate:.1f}%</div></div>
-    <div class="card"><div class="k">PF</div><div class="v">{pf:.2f}</div></div>
-    <div class="card"><div class="k">Variance</div><div class="v">{variance:.3f}</div></div>
+    <div class="card"><div class="k">Net Profit</div><div class="v {'pos' if profit >= 0 else 'neg'}">{_fmt_money(profit)}</div><div class="s">Win Rate {win_rate:.1f}% &middot; PF {pf:.2f}</div></div>
+    <div class="card"><div class="k">Closed-Trade Max DD</div><div class="v neg">{_fmt_money(closed_dd)}</div><div class="s">{closed_dd_pct:.2f}% &middot; Ret/DD {ret_dd:.2f}</div></div>
+    <div class="card"><div class="k">Open-Trade Max DD</div><div class="v neg">{_fmt_money(open_dd)}</div><div class="s">{open_dd_pct:.2f}% (MTM / Intrabar)</div></div>
+    <div class="card"><div class="k">Risk Ratios</div><div class="v">{sharpe:.2f} / {sortino:.2f}</div><div class="s">Sharpe / Sortino</div></div>
+    <div class="card"><div class="k">CAGR / Calmar</div><div class="v {'pos' if cagr_pct >= 0 else 'neg'}">{cagr_pct:.2f}% / {calmar:.2f}</div><div class="s">Variance {variance:.3f}</div></div>
+    <div class="card"><div class="k">Trading Costs</div><div class="v neg">{_fmt_money(total_costs)}</div><div class="s">Comm {_fmt_money(total_comm)} &middot; Slip {_fmt_money(total_slip)}</div></div>
+    <div class="card"><div class="k">Long vs. Short Profit</div><div class="v"><span class="{'pos' if long_profit >= 0 else 'neg'}">{_fmt_money(long_profit)}</span> / <span class="{'pos' if short_profit >= 0 else 'neg'}">{_fmt_money(short_profit)}</span></div><div class="s">L: {long_cnt} &middot; S: {short_cnt}</div></div>
+    <div class="card"><div class="k">DD Recovery Time</div><div class="v muted">{dd_rec_time}</div><div class="s">Max Peak-to-Recovery</div></div>
+    <div class="card"><div class="k">Consecutive Streaks</div><div class="v"><span class="pos">{consec_wins}W</span> / <span class="neg">{consec_losses}L</span></div><div class="s">Max Win / Loss Streak</div></div>
+    <div class="card"><div class="k">Biggest Win Trade</div><div class="v pos">{_fmt_money(best_tr, True)}</div><div class="s">{best_tr_dt or '—'}</div></div>
+    <div class="card"><div class="k">Biggest Loss Trade</div><div class="v neg">{_fmt_money(worst_tr)}</div><div class="s">{worst_tr_dt or '—'}</div></div>
+    <div class="card"><div class="k">Biggest Win Day</div><div class="v pos">{_fmt_money(best_day, True)}</div><div class="s">{best_day_dt or '—'}</div></div>
+    <div class="card"><div class="k">Biggest Loss Day</div><div class="v neg">{_fmt_money(worst_day)}</div><div class="s">{worst_day_dt or '—'}</div></div>
+    <div class="card"><div class="k">Biggest Win Month</div><div class="v pos">{_fmt_money(best_mo, True)}</div><div class="s">{best_mo_dt or '—'}</div></div>
+    <div class="card"><div class="k">Biggest Loss Month</div><div class="v neg">{_fmt_money(worst_mo)}</div><div class="s">{worst_mo_dt or '—'}</div></div>
   </div>
 
 <script>
@@ -399,8 +492,31 @@ def build_ohlcv_trades_html(
     trades: List[Dict[str, Any]],
     symbol: str,
     title: str = "Visual Trades on OHLCV",
+    metrics: Optional[Dict[str, Any]] = None,
+    starting_equity: float = 100_000.0,
 ) -> str:
     """Zero-CDN interactive HiDPI Canvas OHLCV candlestick chart with Long/Short trade markers & ledger."""
+    m = _ensure_full_metrics(metrics, trades, df, symbol, starting_equity)
+    closed_dd = float(m.get("closed_trade_max_drawdown", m.get("max_drawdown", 0.0)))
+    open_dd = float(m.get("open_trade_max_drawdown", closed_dd))
+    total_comm = float(m.get("total_commission", 0.0))
+    total_slip = float(m.get("total_slippage", 0.0))
+    total_costs = float(m.get("total_trading_costs", total_comm + total_slip))
+    long_profit = float(m.get("long_profit", 0.0))
+    short_profit = float(m.get("short_profit", 0.0))
+    sortino = float(m.get("sortino", 0.0))
+    cagr_pct = float(m.get("cagr_pct", 0.0))
+    calmar = float(m.get("calmar", 0.0))
+    best_tr = float(m.get("biggest_winning_trade", 0.0))
+    worst_tr = float(m.get("biggest_losing_trade", 0.0))
+    best_day = float(m.get("biggest_winning_day", 0.0))
+    worst_day = float(m.get("biggest_losing_day", 0.0))
+    best_mo = float(m.get("biggest_winning_month", 0.0))
+    worst_mo = float(m.get("biggest_losing_month", 0.0))
+    dd_rec_time = html_lib.escape(str(m.get("dd_recovery_time", "0 days")))
+    consec_wins = int(m.get("max_consecutive_wins", 0))
+    consec_losses = int(m.get("max_consecutive_losses", 0))
+
     df_s = df.sort_values("Date").reset_index(drop=True)
     if trades:
         first_dt = pd.Timestamp(min(t["entry_time"] for t in trades))
@@ -518,6 +634,13 @@ def build_ohlcv_trades_html(
   .b.s {{ background: rgba(239,68,68,0.18); color: #f87171; }}
   .pos {{ color: #4ade80; font-weight: 700; }} .neg {{ color: #f87171; font-weight: 700; }}
   .m {{ font-size: 10px; color: #8b95a5; margin-top: 1px; }}
+  .mbar {{
+    flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px 14px;
+    padding: 6px 12px; background: #141820; border-bottom: 1px solid #262c38;
+    font-size: 10.5px; color: #9ca3af; font-variant-numeric: tabular-nums;
+  }}
+  .mbar b {{ color: #e5e7eb; font-weight: 600; }}
+  .mbar .pos {{ color: #4ade80; }} .mbar .neg {{ color: #f87171; }}
   @media (max-width: 640px) {{ .main {{ grid-template-columns: 1fr; }} .side {{ display: none; }} }}
 </style>
 </head>
@@ -536,6 +659,19 @@ def build_ohlcv_trades_html(
       <button class="btn" onclick="filt('loss',this)">Loss</button>
       <button class="btn" onclick="fitAll()">Fit</button>
     </div>
+  </div>
+  <div class="mbar">
+    <span>Closed DD: <b class="neg">{_fmt_money(closed_dd)}</b></span>
+    <span>Open DD: <b class="neg">{_fmt_money(open_dd)}</b></span>
+    <span>Costs: <b class="neg">{_fmt_money(total_costs)}</b> (Comm {_fmt_money(total_comm)} / Slip {_fmt_money(total_slip)})</span>
+    <span>Long/Short: <b class="{'pos' if long_profit >= 0 else 'neg'}">{_fmt_money(long_profit)}</b> / <b class="{'pos' if short_profit >= 0 else 'neg'}">{_fmt_money(short_profit)}</b></span>
+    <span>Sortino: <b>{sortino:.2f}</b></span>
+    <span>CAGR: <b class="{'pos' if cagr_pct >= 0 else 'neg'}">{cagr_pct:.2f}%</b></span>
+    <span>Calmar: <b>{calmar:.2f}</b></span>
+    <span>DD Recovery: <b>{dd_rec_time}</b></span>
+    <span>Streaks: <b class="pos">{consec_wins}W</b>/<b class="neg">{consec_losses}L</b></span>
+    <span>Best T/D/M: <b class="pos">{_fmt_money(best_tr, True)}</b> / <b class="pos">{_fmt_money(best_day, True)}</b> / <b class="pos">{_fmt_money(best_mo, True)}</b></span>
+    <span>Worst T/D/M: <b class="neg">{_fmt_money(worst_tr)}</b> / <b class="neg">{_fmt_money(worst_day)}</b> / <b class="neg">{_fmt_money(worst_mo)}</b></span>
   </div>
   <div class="main">
     <div class="stage" id="stage"><canvas id="cv"></canvas></div>

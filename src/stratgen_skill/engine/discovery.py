@@ -1053,12 +1053,15 @@ def run_top_n_walkforward(
                     list(lr["wfo"]["oos_trades"]) + list(sr["wfo"]["oos_trades"]),
                     key=lambda t: t["exit_time"],
                 )
+                c_sym_df = (dfs_by_symbol or {}).get(sym_key, df)
                 c_metrics = compute_performance_metrics(
                     trades=[TradeRecord(**t) for t in c_trades],
                     principal_account_size=cfg.principal_account_size,
                     min_ret_dd=eff_min_ret_dd,
                     max_dd_pct_of_principal=eff_max_dd_pct,
                     max_dd_dollars=eff_max_dd_dollars,
+                    df=c_sym_df,
+                    symbol=sym_key,
                 )
                 score = (
                     1 if c_metrics["passed_gate"] else 0,

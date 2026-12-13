@@ -314,12 +314,137 @@ def _parse_session_close_hhmm(session_close_time: Optional[str]) -> int:
         return 1530
 
 
+def compute_open_trade_max_drawdown(
+    trades: List[Any],
+    df: Optional[pd.DataFrame],
+    symbol: Optional[str] = None,
+    principal_account_size: float = 100_000.0,
+    contracts: int = 1,
+) -> Optional[float]:
+    """Compute bar-level Marked-to-Market / Open-Trade Max Drawdown in dollars.
+
+    Accounts for unrealized adverse excursion on open positions using bar High/Low/Close
+    so open-trade max drawdown is always >= closed-trade max drawdown.
+    """
+    if not trades or df is None or df.empty:
+        return None
+
+    df_s = df.sort_values("Date").reset_index(drop=True)
+    ts_arr = pd.to_datetime(df_s["Date"]).to_numpy()
+    n = len(ts_arr)
+    if n < 1:
+        return None
+
+    closes = df_s["Close"].to_numpy(dtype=np.float64)
+    highs = df_s["High"].to_numpy(dtype=np.float64) if "High" in df_s.columns else closes
+    lows = df_s["Low"].to_numpy(dtype=np.float64) if "Low" in df_s.columns else closes
+
+    target_sym = str(symbol or "").strip().upper()
+    default_spec = get_instrument_spec(target_sym) if target_sym else None
+    spec_cache: Dict[str, Any] = {}
+
+    parsed = []
+    min_e = n - 1
+    max_x = 0
+    for t in trades:
+        if isinstance(t, dict):
+            et_str = str(t.get("entry_time", ""))
+            xt_str = str(t.get("exit_time", ""))
+            side_str = str(t.get("side", "Long"))
+            ep = float(t.get("entry_price", 0.0))
+            qty = int(t.get("qty", contracts))
+            net_pnl = float(t.get("net_pnl", 0.0))
+            t_sym = str(t.get("symbol") or target_sym).strip().upper()
+        else:
+            et_str = str(t.entry_time)
+            xt_str = str(t.exit_time)
+            side_str = str(t.side)
+            ep = float(t.entry_price)
+            qty = int(t.qty)
+            net_pnl = float(t.net_pnl)
+            t_sym = str(t.symbol or target_sym).strip().upper()
+
+        e_idx = int(np.searchsorted(ts_arr, pd.Timestamp(et_str).to_datetime64(), side="left"))
+        x_idx = int(np.searchsorted(ts_arr, pd.Timestamp(xt_str).to_datetime64(), side="left"))
+        e_idx = min(max(0, e_idx), n - 1)
+        x_idx = min(max(e_idx, x_idx), n - 1)
+        if e_idx < min_e:
+            min_e = e_idx
+        if x_idx > max_x:
+            max_x = x_idx
+        parsed.append((e_idx, x_idx, side_str.lower().startswith("l"), ep, max(1, qty), net_pnl, t_sym))
+
+    span = max_x - min_e + 1
+    if span <= 0:
+        return None
+
+    sub_closes = closes[min_e : max_x + 1]
+    sub_highs = highs[min_e : max_x + 1]
+    sub_lows = lows[min_e : max_x + 1]
+
+    realized_delta = np.zeros(span, dtype=np.float64)
+    unreal_close = np.zeros(span, dtype=np.float64)
+    unreal_worst = np.zeros(span, dtype=np.float64)
+    same_bar_worst_deltas: List[tuple] = []
+
+    for e_idx, x_idx, is_long, ep, qty, net_pnl, t_sym in parsed:
+        e_rel = e_idx - min_e
+        x_rel = x_idx - min_e
+        realized_delta[x_rel] += net_pnl
+
+        if target_sym and t_sym and t_sym != target_sym:
+            continue
+        spec = default_spec
+        if spec is None and t_sym:
+            spec = spec_cache.get(t_sym)
+            if spec is None:
+                spec = get_instrument_spec(t_sym)
+                spec_cache[t_sym] = spec
+        if spec is None:
+            continue
+        pv_qty = spec.point_value * qty
+        side_mult = 1.0 if is_long else -1.0
+
+        if x_rel > e_rel:
+            unreal_close[e_rel:x_rel] += (sub_closes[e_rel:x_rel] - ep) * side_mult * pv_qty
+            if is_long:
+                unreal_worst[e_rel:x_rel] += (sub_lows[e_rel:x_rel] - ep) * pv_qty
+            else:
+                unreal_worst[e_rel:x_rel] += (ep - sub_highs[e_rel:x_rel]) * pv_qty
+        else:
+            # Entered and exited on the same bar: check intrabar adverse excursion before exit
+            if is_long:
+                sb_worst = (sub_lows[e_rel] - ep) * pv_qty
+            else:
+                sb_worst = (ep - sub_highs[e_rel]) * pv_qty
+            same_bar_worst_deltas.append((e_rel, sb_worst))
+
+    realized_eq = principal_account_size + np.cumsum(realized_delta)
+    prev_realized = np.concatenate(([principal_account_size], realized_eq[:-1]))
+
+    mtm_close_eq = realized_eq + unreal_close
+    mtm_high_eq = np.maximum(mtm_close_eq, realized_eq)
+    mtm_low_eq = np.minimum(np.minimum(mtm_close_eq, realized_eq), realized_eq + unreal_worst)
+
+    for e_rel, sb_worst in same_bar_worst_deltas:
+        cand_low = prev_realized[e_rel] + sb_worst
+        if cand_low < mtm_low_eq[e_rel]:
+            mtm_low_eq[e_rel] = cand_low
+
+    running_peak = np.maximum.accumulate(np.concatenate(([principal_account_size], mtm_high_eq)))[1:]
+    open_dd = float(np.max(running_peak - mtm_low_eq)) if len(mtm_low_eq) > 0 else 0.0
+    return max(0.0, open_dd)
+
+
 def compute_performance_metrics(
     trades: List[TradeRecord],
     principal_account_size: float = 100_000.0,
     min_ret_dd: float = 2.0,
     max_dd_pct_of_principal: float = 10.0,
     max_dd_dollars: Optional[float] = None,
+    df: Optional[pd.DataFrame] = None,
+    symbol: Optional[str] = None,
+    open_trade_max_drawdown: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Compute institutional metrics and evaluate StratGen Pillar 2/3 pass gates."""
     use_dollar_dd_gate = max_dd_dollars is not None and float(max_dd_dollars) > 0.0
@@ -337,11 +462,42 @@ def compute_performance_metrics(
             "gross_loss": 0.0,
             "max_drawdown": 0.0,
             "max_drawdown_pct": 0.0,
+            "closed_trade_max_drawdown": 0.0,
+            "closed_trade_max_drawdown_pct": 0.0,
+            "open_trade_max_drawdown": 0.0,
+            "open_trade_max_drawdown_pct": 0.0,
+            "total_commission": 0.0,
+            "total_slippage": 0.0,
+            "total_trading_costs": 0.0,
+            "long_profit": 0.0,
+            "short_profit": 0.0,
+            "long_trades_count": 0,
+            "short_trades_count": 0,
             "ret_dd": 0.0,
             "sharpe": 0.0,
+            "sortino": 0.0,
+            "cagr_pct": 0.0,
+            "calmar": 0.0,
             "win_rate": 0.0,
             "profit_factor": 0.0,
             "avg_trade": 0.0,
+            "biggest_winning_trade": 0.0,
+            "biggest_winning_trade_date": "",
+            "biggest_losing_trade": 0.0,
+            "biggest_losing_trade_date": "",
+            "biggest_winning_day": 0.0,
+            "biggest_winning_day_date": "",
+            "biggest_losing_day": 0.0,
+            "biggest_losing_day_date": "",
+            "biggest_winning_month": 0.0,
+            "biggest_winning_month_date": "",
+            "biggest_losing_month": 0.0,
+            "biggest_losing_month_date": "",
+            "dd_recovery_days": 0,
+            "dd_recovery_recovered": True,
+            "dd_recovery_time": "0 days",
+            "max_consecutive_wins": 0,
+            "max_consecutive_losses": 0,
             "principal_account_size": principal_account_size,
             "max_allowed_dd_dollars": max_allowed_dd,
             "passed_gate": False,
@@ -362,6 +518,22 @@ def compute_performance_metrics(
     if np.isinf(ret_dd):
         ret_dd = 99.99
 
+    # Open-trade (Marked-to-Market / Intra-trade) Max Drawdown
+    if open_trade_max_drawdown is not None:
+        open_dd = max(max_dd, float(open_trade_max_drawdown))
+    elif df is not None and not df.empty:
+        calc_open_dd = compute_open_trade_max_drawdown(
+            trades=trades,
+            df=df,
+            symbol=symbol or trades[0].symbol,
+            principal_account_size=principal_account_size,
+            contracts=trades[0].qty,
+        )
+        open_dd = max(max_dd, float(calc_open_dd)) if calc_open_dd is not None else max_dd
+    else:
+        open_dd = max_dd
+    open_dd_pct = (open_dd / principal_account_size) * 100.0 if principal_account_size > 0 else 0.0
+
     wins = pnls[pnls > 0]
     losses = pnls[pnls <= 0]
     win_rate = float(len(wins) / len(pnls) * 100.0)
@@ -369,17 +541,155 @@ def compute_performance_metrics(
     gross_loss = float(abs(np.sum(losses))) if len(losses) else 0.0
     profit_factor = float(gross_profit / gross_loss) if gross_loss > 1e-9 else (99.99 if gross_profit > 0 else 0.0)
 
-    # Aggregate daily PnL for Sharpe & portfolio correlation
+    # Commissions, slippage, and Long vs. Short breakdown
+    total_commission = float(sum(t.commission for t in trades))
+    total_slippage = float(sum(t.slippage_cost for t in trades))
+    total_trading_costs = total_commission + total_slippage
+    long_trades = [t for t in trades if str(t.side).lower().startswith("l")]
+    short_trades = [t for t in trades if not str(t.side).lower().startswith("l")]
+    long_profit = float(sum(t.net_pnl for t in long_trades))
+    short_profit = float(sum(t.net_pnl for t in short_trades))
+
+    # Biggest winning / losing trade
+    best_trade_val = 0.0
+    best_trade_date = ""
+    worst_trade_val = 0.0
+    worst_trade_date = ""
+    for t in trades:
+        if t.net_pnl > best_trade_val:
+            best_trade_val = float(t.net_pnl)
+            best_trade_date = t.exit_time[:10]
+        if t.net_pnl < worst_trade_val:
+            worst_trade_val = float(t.net_pnl)
+            worst_trade_date = t.exit_time[:10]
+
+    # Aggregate daily & monthly PnL for Sharpe, Sortino, extremes & portfolio correlation
     daily_map: Dict[str, float] = {}
+    monthly_map: Dict[str, float] = {}
     for t in trades:
         day = t.exit_time[:10]
+        month = t.exit_time[:7]
         daily_map[day] = daily_map.get(day, 0.0) + t.net_pnl
+        monthly_map[month] = monthly_map.get(month, 0.0) + t.net_pnl
+
+    best_day_val = 0.0
+    best_day_date = ""
+    worst_day_val = 0.0
+    worst_day_date = ""
+    for day, val in daily_map.items():
+        if val > best_day_val:
+            best_day_val = float(val)
+            best_day_date = day
+        if val < worst_day_val:
+            worst_day_val = float(val)
+            worst_day_date = day
+
+    best_month_val = 0.0
+    best_month_date = ""
+    worst_month_val = 0.0
+    worst_month_date = ""
+    for month, val in monthly_map.items():
+        if val > best_month_val:
+            best_month_val = float(val)
+            best_month_date = month
+        if val < worst_month_val:
+            worst_month_val = float(val)
+            worst_month_date = month
 
     daily_vals = np.array(list(daily_map.values()), dtype=np.float64)
     if len(daily_vals) > 1 and np.std(daily_vals, ddof=1) > 1e-9:
         sharpe = float((np.mean(daily_vals) / np.std(daily_vals, ddof=1)) * np.sqrt(252.0))
     else:
         sharpe = 0.0
+
+    # Sortino ratio (annualized using downside deviation below 0)
+    if len(daily_vals) > 1:
+        downside = np.minimum(daily_vals, 0.0)
+        downside_dev = float(np.sqrt(np.mean(downside ** 2)))
+        if downside_dev > 1e-9:
+            sortino = float((np.mean(daily_vals) / downside_dev) * np.sqrt(252.0))
+        elif np.mean(daily_vals) > 0:
+            sortino = 99.99
+        else:
+            sortino = 0.0
+    else:
+        sortino = 0.0
+
+    # CAGR (%) and Calmar Ratio
+    try:
+        first_dt = pd.Timestamp(min(t.entry_time for t in trades))
+        last_dt = pd.Timestamp(max(t.exit_time for t in trades))
+        days_span = max(1.0, (last_dt - first_dt).total_seconds() / 86400.0)
+    except Exception:
+        days_span = 365.25
+    years_span = days_span / 365.25
+    end_equity = principal_account_size + net_profit
+    if principal_account_size > 0 and years_span > 0:
+        if end_equity <= 0:
+            cagr_pct = -100.0
+        else:
+            raw_cagr = ((end_equity / principal_account_size) ** (1.0 / years_span) - 1.0) * 100.0
+            cagr_pct = float(max(-100.0, min(9999.99, raw_cagr)))
+    else:
+        cagr_pct = 0.0
+
+    if max_dd_pct > 1e-9:
+        calmar = float(cagr_pct / max_dd_pct)
+    elif cagr_pct > 0:
+        calmar = 99.99
+    else:
+        calmar = 0.0
+
+    # Max Drawdown Recovery Time (longest peak-to-recovery duration in calendar days)
+    max_rec_days = 0
+    max_rec_recovered = True
+    try:
+        peak_val = principal_account_size
+        peak_dt = pd.Timestamp(trades[0].entry_time)
+        in_dd = False
+        for t, eq_val in zip(trades, equity):
+            cur_dt = pd.Timestamp(t.exit_time)
+            if eq_val >= peak_val:
+                if in_dd:
+                    dur_days = max(0, int((cur_dt - peak_dt).days))
+                    if dur_days > max_rec_days:
+                        max_rec_days = dur_days
+                        max_rec_recovered = True
+                peak_val = float(eq_val)
+                peak_dt = cur_dt
+                in_dd = False
+            else:
+                in_dd = True
+        if in_dd:
+            end_dt = pd.Timestamp(trades[-1].exit_time)
+            dur_days = max(0, int((end_dt - peak_dt).days))
+            if dur_days >= max_rec_days:
+                max_rec_days = dur_days
+                max_rec_recovered = False
+    except Exception:
+        max_rec_days = 0
+        max_rec_recovered = True
+
+    dd_recovery_time = (
+        f"{max_rec_days} days" if max_rec_recovered else f"{max_rec_days} days (ongoing)"
+    )
+
+    # Consecutive winning & losing streaks
+    max_consec_wins = 0
+    max_consec_losses = 0
+    cur_wins = 0
+    cur_losses = 0
+    for pnl in pnls:
+        if pnl > 0:
+            cur_wins += 1
+            cur_losses = 0
+            if cur_wins > max_consec_wins:
+                max_consec_wins = cur_wins
+        else:
+            cur_losses += 1
+            cur_wins = 0
+            if cur_losses > max_consec_losses:
+                max_consec_losses = cur_losses
 
     gate_reasons: List[str] = []
     if ret_dd <= min_ret_dd:
@@ -418,11 +728,42 @@ def compute_performance_metrics(
         "gross_loss": round(gross_loss, 2),
         "max_drawdown": round(max_dd, 2),
         "max_drawdown_pct": round(max_dd_pct, 2),
+        "closed_trade_max_drawdown": round(max_dd, 2),
+        "closed_trade_max_drawdown_pct": round(max_dd_pct, 2),
+        "open_trade_max_drawdown": round(open_dd, 2),
+        "open_trade_max_drawdown_pct": round(open_dd_pct, 2),
+        "total_commission": round(total_commission, 2),
+        "total_slippage": round(total_slippage, 2),
+        "total_trading_costs": round(total_trading_costs, 2),
+        "long_profit": round(long_profit, 2),
+        "short_profit": round(short_profit, 2),
+        "long_trades_count": len(long_trades),
+        "short_trades_count": len(short_trades),
         "ret_dd": round(ret_dd, 3),
         "sharpe": round(sharpe, 3),
+        "sortino": round(sortino, 3),
+        "cagr_pct": round(cagr_pct, 2),
+        "calmar": round(calmar, 3),
         "win_rate": round(win_rate, 2),
         "profit_factor": round(profit_factor, 3),
         "avg_trade": round(float(np.mean(pnls)), 2),
+        "biggest_winning_trade": round(best_trade_val, 2),
+        "biggest_winning_trade_date": best_trade_date,
+        "biggest_losing_trade": round(worst_trade_val, 2),
+        "biggest_losing_trade_date": worst_trade_date,
+        "biggest_winning_day": round(best_day_val, 2),
+        "biggest_winning_day_date": best_day_date,
+        "biggest_losing_day": round(worst_day_val, 2),
+        "biggest_losing_day_date": worst_day_date,
+        "biggest_winning_month": round(best_month_val, 2),
+        "biggest_winning_month_date": best_month_date,
+        "biggest_losing_month": round(worst_month_val, 2),
+        "biggest_losing_month_date": worst_month_date,
+        "dd_recovery_days": int(max_rec_days),
+        "dd_recovery_recovered": bool(max_rec_recovered),
+        "dd_recovery_time": dd_recovery_time,
+        "max_consecutive_wins": int(max_consec_wins),
+        "max_consecutive_losses": int(max_consec_losses),
         "principal_account_size": principal_account_size,
         "max_allowed_dd_dollars": round(max_allowed_dd, 2),
         "passed_gate": passed,
@@ -678,6 +1019,8 @@ def run_bar_close_backtest(
                 max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
             ),
             max_dd_dollars=max_dd_dollars_override if max_dd_dollars_override is not None else getattr(cfg, "max_dd_dollars", None),
+            df=df,
+            symbol=spec.symbol,
         )
         return {
             "symbol": spec.symbol,
@@ -908,6 +1251,8 @@ def run_bar_close_backtest(
             max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
         ),
         max_dd_dollars=max_dd_dollars_override if max_dd_dollars_override is not None else getattr(cfg, "max_dd_dollars", None),
+        df=df,
+        symbol=spec.symbol,
     )
 
     return {

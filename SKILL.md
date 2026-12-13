@@ -58,12 +58,16 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
    - If **Yes**: Lock `reserve_blind_holdout_months = 6` **before** running Pillar 3 so the final 6 months of data are strictly excluded from the Walk-Forward window.
    - If the user explicitly requests a continuous Walk-Forward from `start_date` to today (e.g., `2013-01-01` to today, `1095d IS / 365d OOS`) for the **Top-N** discovered strategies, call **`run_top_n_walkforward`** with `reserve_blind_holdout_months = 0` and `auto_retry_separate_long_short = true` (which automatically falls back to independent Long-Only + Short-Only WFO → Combined L+S audit + Portfolio add if `Both` returns 0 passing strategies, and optionally exports dual-schedule NinjaTrader 8 code via `auto_generate_ninjatrader_code = true`).
 2. Run rolling Out-of-Sample Walk-Forward Analysis over **6–8 years** via `run_walkforward_analysis` (or `run_top_n_walkforward`) supporting calendar-day `start_date`, `is_days`, `oos_days`, `p1_grid`/`p2_grid`, `sl_dollars_grid`/`pt_dollars_grid`, `monthly_sl_dollars_grid`/`monthly_pt_dollars_grid` (or `monthly_sl_dollars_min`/`max`/`step`, `monthly_pt_dollars_min`/`max`/`step` with `disable_regular_sl`/`disable_regular_pt`), `exit_on_session_close`, and `max_dd_dollars`, and evaluate with `evaluate_walkforward_results`.
-3. **Mandatory WFO OOS Aggregate Reporting (ALWAYS Display):** After **every** Walk-Forward run (`run_walkforward_analysis` or `run_separate_long_short_walkforward`), **always** present the stitched **Out-of-Sample combined aggregate** metrics prominently:
-   - **Combined OOS Net PnL**
-   - **Combined OOS Max Drawdown (`Max DD`)**
-   - **Combined OOS Return-to-Drawdown (`Ret/DD`)**
-   - **Combined OOS Sharpe Ratio (`Sharpe`)**
-   - Along with total OOS trades, Win Rate, Profit Factor, Avg Trade, and per-window OOS dates/parameters/PnL.
+3. **Mandatory Performance & WFO OOS Aggregate Reporting (ALWAYS Display in Text & Embedded Charts):** After **every** Backtest, Walk-Forward (`run_walkforward_analysis`, `run_separate_long_short_walkforward`, `run_top_n_walkforward`), Blind Holdout, or Portfolio summary, **always** display **all** of the following institutional metrics prominently in your text summary (and verify they appear in the embedded chart):
+   - **Net Profit (`Net PnL`)**, Total Trades, Win Rate, Profit Factor, Avg Trade
+   - **Closed-Trade Max Drawdown (`closed_trade_max_drawdown` / `%`)** AND **Open-Trade Max Drawdown (`open_trade_max_drawdown` / `%`, MTM/intrabar)**
+   - **Return-to-Drawdown (`Ret/DD`)**, **Sharpe Ratio**, **Sortino Ratio**, **CAGR (%)**, and **Calmar Ratio**
+   - **Commissions & Slippage Total Costs:** Total Commissions (`total_commission`), Total Slippage (`total_slippage`), and Combined Trading Costs (`total_trading_costs`)
+   - **Long vs. Short Profit:** Long Profit (`long_profit`, `long_trades_count`) vs. Short Profit (`short_profit`, `short_trades_count`)
+   - **Extremes:** **Biggest Winning Trade / Day / Month** (with dates) and **Biggest Losing Trade / Day / Month** (with dates)
+   - **DD Recovery Time:** Max Drawdown Peak-to-Recovery Time (`dd_recovery_time`)
+   - **Streaks:** **Consecutive Winning Streak (`max_consecutive_wins`)** and **Consecutive Losing Streak (`max_consecutive_losses`)**
+   - Plus per-window OOS dates, selected parameters, and PnL for Walk-Forward runs.
 4. **Pass Gate:**
    - OOS `Ret/DD > 2.0` (or user custom goal)
    - OOS `Max DD <= 10%` of principal account size (or user custom goal)
@@ -86,7 +90,7 @@ Execute these pillars sequentially. If a strategy fails a gate, iterate or disca
 
 > **Mandatory Interactive Visual Charts (Zero-CDN, Host-Aware Rendering):**
 > All 3 chart tools generate **100% zero-CDN, CSP-safe HiDPI HTML5 Canvas** files that work offline in any browser, inline in Antigravity, and as HTML Artifacts in Claude Desktop.
-> 1. **Animated Equity vs Buy & Hold (`generate_equity_chart`):** After **every** Walk-Forward (`run_walkforward_analysis`, `run_separate_long_short_walkforward`, or `run_top_n_walkforward`) and whenever presenting a backtest — **even if the user says "generate code and stop there"** — **always** call `generate_equity_chart(source="walkforward", ...)` to display the animated Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold chart.
+> 1. **Animated Equity vs Buy & Hold (`generate_equity_chart`):** After **every** Walk-Forward (`run_walkforward_analysis`, `run_separate_long_short_walkforward`, or `run_top_n_walkforward`) and whenever presenting a backtest — **even if the user says "generate code and stop there"** — **always** call `generate_equity_chart(source="walkforward", ...)` to display the animated Strategy Equity (Marked-to-Market & Closed Trades toggle) vs Buy & Hold chart along with all embedded institutional KPI cards (Closed-Trade Max DD, Open-Trade Max DD, Trading Costs [Commissions & Slippage], Long vs. Short Profit, Sharpe, Sortino, CAGR, Calmar, Biggest Winning/Losing Trade/Day/Month, DD Recovery Time, and Consecutive Win/Loss Streaks).
 > 2. **Animated Monte Carlo Fan Chart (`generate_monte_carlo_chart`):** Whenever running Monte Carlo (mandatory after WFO or when requested), **always** call `generate_monte_carlo_chart(...)` to display the animated Monte Carlo fan chart (Gold Median + Cyan Original OOS + Replay/Loop controls + Median KPI cards).
 > 3. **Visual Trades on OHLCV Candlesticks (`generate_trades_chart`):** Whenever the user asks to inspect trades visually on price bars (for any backtest or walk-forward), call `generate_trades_chart(...)` to display the interactive OHLCV candlestick chart with Long/Short markers and clickable Trade Ledger zoom sidebar.
 > 4. **Host-Specific Presentation Rules:**
