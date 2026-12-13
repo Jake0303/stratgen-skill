@@ -6,7 +6,7 @@
 
 I've had my share of successes and failures in algo trading. This skill distills all those lessons so you don't make the same mistakes!
 
-**StratGen Skill** is the best skill so you don't overfit your automated trading systems**.
+**StratGen Skill** focuses on build robust trading systems by avoiding overfitting with it's 5 pillars.
 
 Run institutional-grade strategy research with **zero Desktop install**:
 - **5 Chronological Pillars** enforced as strict pass/fail gates (Idea Generation → 1–2 Yr Backtest → 6–8 Yr Walk-Forward → 1,000-Sim OOS Monte Carlo → 6-Month Incubation / Blind 6-Month One-Shot Holdout).
