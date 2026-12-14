@@ -141,8 +141,32 @@ Free users can pull real historical bars on demand (zero API keys required) or i
 | **`fetch_alpaca_data`** | **Nasdaq & NYSE Stocks/ETFs** (`SPY`, `QQQ`, `AAPL`, `NVDA`, etc.) back to 2016 | `1m`, `5m`, `15m`, `1h`, `Daily` | BYO free Alpaca paper key (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`) |
 | **`fetch_databento_data`** | **Continuous CME Futures** (`NQ.c.0`, `ES.c.0`, `CL.c.0`, `GC.c.0` on `GLBX.MDP3`) | `1m`, `1h`, `Daily` | BYO `DATABENTO_API_KEY` (\$125 free starter credit covers years of 1m CME data) |
 | **`fetch_lse_data`** | **Stocks (US/UK/CA/EU), FX, Crypto, Commodities, Futures, Indices & ETFs** via [London Strategic Edge (`lse-data`)](https://github.com/londonstrategicedge/lse-data) | `1s`–`30m`, `1h`, `4h`, `Daily`, `1w`, `1mo` | BYO free `LSE_API_KEY` (Global Markets Free: 10 yrs history & 50 GB/mo — [Pricing](https://www.londonstrategicedge.com/pricing)) |
-| **`import_csv_data`** | Any symbol (NinjaTrader, TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
+| **`import_csv_data`** | Any symbol (NinjaTrader via [`StratGenDataPrinter.cs`](ninjatrader/StratGenDataPrinter.cs), TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
 | **StratGen Cloud Pro** | **Clean, continuous, back-adjusted multi-year intraday & daily CME Futures & Equities** | `1m`, `5m`, `15m`, `1h`, `Daily` | `stratgen-skill login` (Tensor v2 + Cloud Persistence) |
+
+### Exporting Historical Data from NinjaTrader 8 (`StratGenDataPrinter`)
+
+This repository includes the free NinjaTrader 8 export strategy **[`ninjatrader/StratGenDataPrinter.cs`](ninjatrader/StratGenDataPrinter.cs)**, which dumps clean OHLCV + Open Interest CSV files (`Time,Open,High,Low,Close,Volume,OpenInterest`) ready to load directly into `import_csv_data`.
+
+1. **Install the strategy in NinjaTrader 8:**
+   - Copy [`ninjatrader/StratGenDataPrinter.cs`](ninjatrader/StratGenDataPrinter.cs) into your NinjaTrader 8 strategies folder:
+     ```text
+     Documents\NinjaTrader 8\bin\Custom\Strategies\StratGenDataPrinter.cs
+     ```
+   - Open **NinjaTrader 8 → New → NinjaScript Editor**, press **F5** (Compile), and verify there are no compile errors.
+2. **Run `StratGenDataPrinter` in Strategy Analyzer:**
+   - Open **New → Strategy Analyzer** and select **Strategy: `StratGenDataPrinter`**.
+   - Choose your **Instrument** (e.g., `NQ 06-26` or continuous `NQ ##-##`), **Data Series / Bar Size** (e.g., `1 Minute`, `5 Minute`, `60 Minute`, or `1 Day`), **Start Date / End Date**, and **Trading Hours**.
+   - Configure the two strategy parameters:
+     - **`File Name`** (default `Data`): Custom filename when exporting a single instrument — writes to `Desktop\<File Name>.csv`.
+     - **`Bulk`** (default `false`): Set to `true` when exporting multiple instruments/timeframes — automatically names each file `Desktop\<Instrument><BarsPeriod>.csv` (e.g., `NQ1440.csv`, `ES5.csv`).
+   - Click **Run**. When the backtest finishes, the CSV file is automatically written to your **Windows Desktop**.
+3. **Import into `stratgen-skill`:**
+   - Ask your AI assistant to import the exported CSV (or call `import_csv_data` directly):
+     ```text
+     Import C:\Users\<YourUser>\Desktop\NQ1440.csv as symbol NQ with timeframe Daily, then run Pillar 1–4 research.
+     ```
+   - `import_csv_data` automatically maps `Time,Open,High,Low,Close,Volume` into the local StratGen data registry (`~/.stratgen_skill/data/NQ_Daily.csv`) so every subsequent backtest, Walk-Forward, Monte Carlo, and chart uses your exact NinjaTrader 8 bars.
 
 ---
 
