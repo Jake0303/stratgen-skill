@@ -1,4 +1,4 @@
-# StratGen Skill Portable AI Quant Research & Backtesting
+# StratGen AI Backtesting and Quant Research
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-green.svg)](pyproject.toml)
