@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -79,6 +81,14 @@ FREE_DATA_SOURCES_GUIDE: Dict[str, Any] = {
             "api_key_required": True,
             "env_vars": ["DATABENTO_API_KEY"],
             "note": "Uses user's own Databento API key ($125 free starter credit covers years of 1m CME OHLCV).",
+        },
+        {
+            "tool": "fetch_lse_data",
+            "assets": "Stocks (US/UK/CA/EU), FX, Crypto, Commodities, Futures, Indices, ETFs & US Options via London Strategic Edge (lse-data)",
+            "timeframes": "1s, 5s, 15s, 30s, 1m, 3m, 5m, 15m, 30m, 1h, 4h, Daily, 1w, 1mo",
+            "api_key_required": True,
+            "env_vars": ["LSE_API_KEY"],
+            "note": "Free Global Markets plan includes 10 years of history & 50 GB/month (https://www.londonstrategicedge.com/pricing).",
         },
     ],
     "cloud_pro_moat": {
@@ -704,3 +714,193 @@ class DataRegistry:
             }
         )
         return self._store_dataframe(df, sym, tf_norm, f"databento_{dataset}", db_sym)
+
+    def fetch_lse_data(
+        self,
+        symbol: str,
+        timeframe: str = "Daily",
+        start_date: str = "2020-01-01",
+        end_date: Optional[str] = None,
+        market: Optional[str] = None,
+        lse_symbol: Optional[str] = None,
+        adjusted: bool = True,
+        api_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Fetch historical OHLCV bars for Stocks (US/UK/CA/EU), FX, Crypto, Commodities,
+        Futures, Indices, and ETFs via London Strategic Edge (LSE Data 3.0).
+        Uses the official `lse-data` SDK if installed, else zero-dependency stdlib HTTP.
+        Reads `LSE_API_KEY` from environment if not passed directly.
+        """
+        key = (api_key or os.environ.get("LSE_API_KEY", "")).strip()
+        if not key:
+            raise ValueError(
+                "LSE Data API key required. Set LSE_API_KEY environment variable "
+                "(Global Markets Free plan includes 10 years of history & 50 GB/month at "
+                "https://www.londonstrategicedge.com/pricing)."
+            )
+
+        sym = symbol.strip().upper()
+        remote_sym = (lse_symbol or sym).strip()
+
+        tf_map = {
+            "1s": ("1s", "1s"),
+            "5s": ("5s", "5s"),
+            "15s": ("15s", "15s"),
+            "30s": ("30s", "30s"),
+            "1m": ("1m", "1m"),
+            "3m": ("3m", "3m"),
+            "5m": ("5m", "5m"),
+            "15m": ("15m", "15m"),
+            "30m": ("30m", "30m"),
+            "1h": ("1h", "1h"),
+            "60m": ("1h", "1h"),
+            "hourly": ("1h", "1h"),
+            "4h": ("4h", "4h"),
+            "daily": ("1d", "Daily"),
+            "1d": ("1d", "Daily"),
+            "1440": ("1d", "Daily"),
+            "1440m": ("1d", "Daily"),
+            "1w": ("1w", "1w"),
+            "weekly": ("1w", "1w"),
+            "1mo": ("1mo", "1mo"),
+            "monthly": ("1mo", "1mo"),
+        }
+        lse_tf, tf_norm = tf_map.get(timeframe.strip().lower(), ("1d", "Daily"))
+        start_str = start_date[:10]
+        end_str = (end_date[:10] if end_date else pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d"))
+        mkt_norm = market.strip().lower() if market else None
+
+        def _normalize_lse_df(raw: pd.DataFrame) -> pd.DataFrame:
+            lower_cols = {c.strip().lower(): c for c in raw.columns}
+            date_key = next((lower_cols[k] for k in ("time", "timestamp", "date", "datetime") if k in lower_cols), None)
+            if not date_key:
+                raise ValueError(f"LSE Data response missing timestamp column for '{remote_sym}'. Columns: {list(raw.columns)}")
+            return pd.DataFrame(
+                {
+                    "Date": raw[date_key],
+                    "Open": pd.to_numeric(raw[lower_cols["open"]], errors="coerce"),
+                    "High": pd.to_numeric(raw[lower_cols["high"]], errors="coerce"),
+                    "Low": pd.to_numeric(raw[lower_cols["low"]], errors="coerce"),
+                    "Close": pd.to_numeric(raw[lower_cols["close"]], errors="coerce"),
+                    "Volume": pd.to_numeric(raw[lower_cols["volume"]], errors="coerce") if "volume" in lower_cols else 0.0,
+                }
+            )
+
+        # Prefer official lse-data SDK if installed
+        try:
+            from lse import LSE  # type: ignore
+
+            client = LSE(api_key=key)
+            with tempfile.TemporaryDirectory() as tmpdir:
+                raw = client.history(
+                    remote_sym,
+                    timeframe=lse_tf,
+                    start=start_str,
+                    end=end_str,
+                    market=mkt_norm,
+                    format="csv",
+                    adjusted=adjusted,
+                    dest=tmpdir,
+                    dataframe=True,
+                )
+            if raw is None or raw.empty:
+                raise ValueError(f"LSE Data returned no {lse_tf} bars for '{remote_sym}'.")
+            df = _normalize_lse_df(raw)
+            src = f"lse_{mkt_norm}" if mkt_norm else "lse_data"
+            return self._store_dataframe(df, sym, tf_norm, src, remote_sym)
+        except ImportError:
+            pass
+
+        # Zero-dependency stdlib fallback: LSE Data 3.0 HTTPS API
+        base_url = "https://download.londonstrategicedge.com"
+        headers = {
+            "X-API-Key": key,
+            "User-Agent": "StratGenSkill/0.12",
+        }
+
+        def _raise_lse_http_error(exc: urllib.error.HTTPError) -> None:
+            raw_body = exc.read(65536).decode("utf-8", "replace")
+            try:
+                err_obj = json.loads(raw_body)
+                code = err_obj.get("code", "request-failed")
+                msg = err_obj.get("message") or err_obj.get("detail") or raw_body
+            except ValueError:
+                code = "request-failed"
+                msg = raw_body.strip()[:300] or str(exc)
+            raise ValueError(f"LSE Data API error [{exc.code} {code}]: {msg}") from exc
+
+        resolved_market = mkt_norm
+        resolved_sym = remote_sym
+
+        if not resolved_market:
+            lookup_url = f"{base_url}/v3/pairs?{urllib.parse.urlencode({'symbol': remote_sym, 'limit': '50'})}"
+            lookup_req = urllib.request.Request(lookup_url, headers=headers)
+            try:
+                with urllib.request.urlopen(lookup_req, timeout=30) as resp:
+                    page = json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                _raise_lse_http_error(exc)
+
+            want = remote_sym.upper()
+            candidates = [
+                r for r in (page.get("pairs") or [])
+                if str(r.get("symbol", "")).upper() == want and r.get("folder")
+            ]
+            if not candidates and ("/" in want or "-" in want):
+                alt_fx = want.replace("/", "_").replace("-", "_")
+                alt_crypto = want.replace("/", "").replace("-", "")
+                if alt_crypto.endswith("USD") and not alt_crypto.endswith("USDT"):
+                    alt_crypto = alt_crypto + "T"
+                for alt in (alt_fx, alt_crypto):
+                    alt_url = f"{base_url}/v3/pairs?{urllib.parse.urlencode({'symbol': alt, 'limit': '20'})}"
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(alt_url, headers=headers), timeout=30) as resp:
+                            alt_page = json.loads(resp.read().decode("utf-8"))
+                        candidates = [
+                            r for r in (alt_page.get("pairs") or [])
+                            if str(r.get("symbol", "")).upper() == alt and r.get("folder")
+                        ]
+                        if candidates:
+                            resolved_sym = str(candidates[0].get("symbol") or alt)
+                            break
+                    except urllib.error.HTTPError:
+                        continue
+
+            if not candidates:
+                raise ValueError(
+                    f"Could not auto-resolve LSE market for '{remote_sym}'. "
+                    "Pass `market` explicitly (e.g. us_stocks, uk_stocks, ca_stocks, eu_stocks, "
+                    "forex, crypto, futures, indices, commodities)."
+                )
+            us_match = next((r for r in candidates if r.get("folder") == "us_stocks"), None)
+            chosen = us_match or next(
+                (r for r in candidates if r.get("folder") not in ("cme", "nasdaq", "us_options")),
+                candidates[0],
+            )
+            resolved_market = str(chosen["folder"])
+            resolved_sym = str(chosen.get("symbol") or resolved_sym)
+
+        params = {
+            "market": resolved_market,
+            "symbol": resolved_sym,
+            "timeframe": lse_tf,
+            "from": start_str,
+            "to": end_str,
+            "format": "csv",
+            "adjusted": "1" if adjusted else "0",
+            "data": "candles",
+        }
+        export_url = f"{base_url}/v3/export?{urllib.parse.urlencode(params)}"
+        export_req = urllib.request.Request(export_url, headers=headers)
+        try:
+            with urllib.request.urlopen(export_req, timeout=90) as resp:
+                raw = pd.read_csv(resp)
+        except urllib.error.HTTPError as exc:
+            _raise_lse_http_error(exc)
+
+        if raw.empty:
+            raise ValueError(f"LSE Data returned no {lse_tf} bars for '{resolved_sym}' ({resolved_market}).")
+
+        df = _normalize_lse_df(raw)
+        return self._store_dataframe(df, sym, tf_norm, f"lse_{resolved_market}", resolved_sym)

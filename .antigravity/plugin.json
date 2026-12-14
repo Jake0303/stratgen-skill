@@ -1,6 +1,6 @@
 {
   "name": "stratgen",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "StratGen 5-Pillar Quantitative Trading Skill & MCP Server (Free Fast Python Engine + Optional Tensor v2 Cloud Pro).",
   "author": "Jacob Amaral",
   "repository": "https://github.com/Jake0303/stratgen-skill",

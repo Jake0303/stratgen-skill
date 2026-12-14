@@ -80,11 +80,12 @@ def test_fetch_yahoo_stooq_and_binance_data(tmp_path: Path):
     assert res_b["timeframe"] == "1h"
     assert res_b["bars"] == 2
 
-    # 4. MCP resource `stratgen://data/sources` returns all 6 Free/BYO sources and Cloud Pro moat
+    # 4. MCP resource `stratgen://data/sources` returns all 7 Free/BYO sources and Cloud Pro moat
     server = StratGenMcpServer(router=router, profile="all")
     r_resp = server.handle_jsonrpc({"jsonrpc": "2.0", "id": 10, "method": "resources/read", "params": {"uri": "stratgen://data/sources"}})
     data_doc = json.loads(r_resp["result"]["contents"][0]["text"])
-    assert len(data_doc["free_local_sources"]) == 6
+    assert len(data_doc["free_local_sources"]) == 7
+    assert any(s["tool"] == "fetch_lse_data" for s in data_doc["free_local_sources"])
     assert "Tensor v2" in data_doc["cloud_pro_moat"]["name"]
 
 
@@ -135,3 +136,77 @@ def test_fetch_alpaca_and_databento_byo_keys(tmp_path: Path, monkeypatch):
     assert res_db["timeframe"] == "1m"
     assert res_db["bars"] == 2
     assert Path(res_db["stored_path"]).exists()
+
+
+def test_fetch_lse_data_byo_key(tmp_path: Path, monkeypatch):
+    import sys
+
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    monkeypatch.setitem(sys.modules, "lse", None)
+
+    # Missing LSE_API_KEY returns clean error
+    monkeypatch.delenv("LSE_API_KEY", raising=False)
+    err_res = router.dispatch("fetch_lse_data", {"symbol": "AAPL"})
+    assert err_res["status"] == "error"
+    assert "LSE_API_KEY" in (err_res.get("error") or err_res.get("message") or "")
+
+    monkeypatch.setenv("LSE_API_KEY", "lse_live_test_key_123")
+
+    # 1. Explicit market fetch via stdlib HTTP fallback (/v3/export)
+    lse_csv = (
+        b"time,open,high,low,close,volume,trades\n"
+        b"2026-10-08 14:00:00,225.10,226.00,224.80,225.75,186128.0,3492\n"
+        b"2026-10-08 14:05:00,225.75,226.40,225.50,226.10,121757.0,2486\n"
+    )
+    captured_urls = []
+    captured_headers = []
+
+    def _fake_urlopen(req, timeout=30):
+        captured_urls.append(req.full_url)
+        captured_headers.append(dict(req.header_items()))
+        if "/v3/pairs" in req.full_url:
+            pairs_payload = json.dumps({"pairs": [{"symbol": "EUR_USD", "folder": "forex"}]}).encode("utf-8")
+            return _FakeHttpResponse(pairs_payload)
+        return _FakeHttpResponse(lse_csv)
+
+    with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+        res_aapl = router.dispatch(
+            "fetch_lse_data",
+            {
+                "symbol": "AAPL",
+                "timeframe": "5m",
+                "start_date": "2026-10-08",
+                "end_date": "2026-10-09",
+                "market": "us_stocks",
+            },
+        )
+    assert res_aapl["status"] == "success"
+    assert res_aapl["source"] == "lse_us_stocks"
+    assert res_aapl["symbol"] == "AAPL"
+    assert res_aapl["remote_ticker"] == "AAPL"
+    assert res_aapl["timeframe"] == "5m"
+    assert res_aapl["bars"] == 2
+    assert Path(res_aapl["stored_path"]).exists()
+    assert "download.londonstrategicedge.com/v3/export" in captured_urls[0]
+    assert captured_headers[0].get("X-api-key") == "lse_live_test_key_123"
+
+    # 2. Auto-resolved market lookup (/v3/pairs -> /v3/export) for FX pair
+    captured_urls.clear()
+    with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+        res_fx = router.dispatch(
+            "fetch_lse_data",
+            {
+                "symbol": "EURUSD",
+                "lse_symbol": "EUR_USD",
+                "timeframe": "Daily",
+                "start_date": "2026-10-01",
+                "end_date": "2026-10-09",
+            },
+        )
+    assert res_fx["status"] == "success"
+    assert res_fx["source"] == "lse_forex"
+    assert res_fx["remote_ticker"] == "EUR_USD"
+    assert res_fx["timeframe"] == "Daily"
+    assert res_fx["bars"] == 2
+    assert any("/v3/pairs" in u for u in captured_urls)
+    assert any("/v3/export" in u and "market=forex" in u for u in captured_urls)

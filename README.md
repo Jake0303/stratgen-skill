@@ -140,6 +140,7 @@ Free users can pull real historical bars on demand (zero API keys required) or i
 | **`fetch_binance_crypto_data`** | Spot Crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, etc.) | `1m`, `5m`, `15m`, `30m`, `1h`, `4h`, `Daily` | Zero API key (Binance public Vision API) |
 | **`fetch_alpaca_data`** | **Nasdaq & NYSE Stocks/ETFs** (`SPY`, `QQQ`, `AAPL`, `NVDA`, etc.) back to 2016 | `1m`, `5m`, `15m`, `1h`, `Daily` | BYO free Alpaca paper key (`APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`) |
 | **`fetch_databento_data`** | **Continuous CME Futures** (`NQ.c.0`, `ES.c.0`, `CL.c.0`, `GC.c.0` on `GLBX.MDP3`) | `1m`, `1h`, `Daily` | BYO `DATABENTO_API_KEY` (\$125 free starter credit covers years of 1m CME data) |
+| **`fetch_lse_data`** | **Stocks (US/UK/CA/EU), FX, Crypto, Commodities, Futures, Indices & ETFs** via [London Strategic Edge (`lse-data`)](https://github.com/londonstrategicedge/lse-data) | `1s`–`30m`, `1h`, `4h`, `Daily`, `1w`, `1mo` | BYO free `LSE_API_KEY` (Global Markets Free: 10 yrs history & 50 GB/mo — [Pricing](https://www.londonstrategicedge.com/pricing)) |
 | **`import_csv_data`** | Any symbol (NinjaTrader, TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
 | **StratGen Cloud Pro** | **Clean, continuous, back-adjusted multi-year intraday & daily CME Futures & Equities** | `1m`, `5m`, `15m`, `1h`, `Daily` | `stratgen-skill login` (Tensor v2 + Cloud Persistence) |
 

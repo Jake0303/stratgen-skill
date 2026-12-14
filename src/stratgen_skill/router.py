@@ -247,6 +247,18 @@ class StratGenRouter:
             api_key=args.get("api_key"),
         )
 
+    def _tool_fetch_lse_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
+        return self.data.fetch_lse_data(
+            symbol=args["symbol"],
+            timeframe=args.get("timeframe", "Daily"),
+            start_date=args.get("start_date", "2020-01-01"),
+            end_date=args.get("end_date"),
+            market=args.get("market"),
+            lse_symbol=args.get("lse_symbol"),
+            adjusted=bool(args.get("adjusted", True)),
+            api_key=args.get("api_key"),
+        )
+
     def _tool_set_active_signals(self, args: Dict[str, Any]) -> Dict[str, Any]:
         self.settings.active_entry_signals = list(args.get("entry_signals", []))
         self.settings.active_exit_signals = list(args.get("exit_signals", []))
