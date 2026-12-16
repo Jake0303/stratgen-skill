@@ -12,6 +12,7 @@ from typing import Dict, Any, List, Optional
 import numpy as np
 import pandas as pd
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import StratGenSettings
 from stratgen_skill.engine.backtester import (
     TradeRecord,
@@ -19,6 +20,11 @@ from stratgen_skill.engine.backtester import (
     run_bar_close_backtest,
 )
 from stratgen_skill.engine.data import DataRegistry
+
+__all__ = [
+    "PortfolioManager",
+    "compute_parameter_heatmap",
+]
 
 
 class PortfolioManager:
@@ -46,6 +52,7 @@ class PortfolioManager:
         end_date: str = "",
         added_on: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """Add a validated strategy entry to the portfolio and persist to disk."""
         has_long = bool(rules.get("long_entry"))
         has_short = bool(rules.get("short_entry"))
         side = "L+S" if (has_long and has_short) else ("Long" if has_long else ("Short" if has_short else "Unknown"))
@@ -82,6 +89,7 @@ class PortfolioManager:
         return entry
 
     def find_strategy(self, identifier: str) -> Optional[Dict[str, Any]]:
+        """Look up a portfolio strategy by its short ID or case-insensitive name."""
         ident = identifier.strip().lower()
         for s in self.strategies:
             if s["id"].lower() == ident or s["strategy_name"].lower() == ident:
@@ -89,6 +97,7 @@ class PortfolioManager:
         return None
 
     def remove_strategy(self, identifier: str) -> Dict[str, Any]:
+        """Remove a strategy from the portfolio by ID or name and persist the update."""
         target = self.find_strategy(identifier)
         if not target:
             return {"status": "error", "error": f"Strategy '{identifier}' not found in portfolio."}
@@ -97,6 +106,7 @@ class PortfolioManager:
         return {"status": "success", "removed": target["strategy_name"], "remaining": len(self.strategies)}
 
     def rename_strategy(self, identifier: str, new_name: str) -> Dict[str, Any]:
+        """Rename an existing portfolio strategy and persist the change."""
         target = self.find_strategy(identifier)
         if not target:
             return {"status": "error", "error": f"Strategy '{identifier}' not found in portfolio."}
@@ -106,12 +116,14 @@ class PortfolioManager:
         return {"status": "success", "id": target["id"], "old_name": old_name, "new_name": target["strategy_name"]}
 
     def clear(self) -> Dict[str, Any]:
+        """Remove all strategies from the active portfolio and persist an empty list."""
         count = len(self.strategies)
         self.strategies = []
         self.save()
         return {"status": "success", "cleared_count": count}
 
     def save(self, portfolio_file: Optional[str] = None) -> Dict[str, Any]:
+        """Serialize the current portfolio strategies list to a JSON file."""
         path = Path(portfolio_file) if portfolio_file else self.default_file
         if not path.is_absolute():
             path = self.portfolio_dir / path
@@ -120,6 +132,7 @@ class PortfolioManager:
         return {"status": "success", "saved_path": str(path), "count": len(self.strategies)}
 
     def load(self, portfolio_file: Optional[str] = None) -> Dict[str, Any]:
+        """Load portfolio strategies from a JSON file on disk."""
         path = Path(portfolio_file) if portfolio_file else self.default_file
         if not path.is_absolute():
             path = self.portfolio_dir / path
@@ -129,6 +142,7 @@ class PortfolioManager:
         return {"status": "success", "loaded_path": str(path), "count": len(self.strategies)}
 
     def get_summary(self, principal_account_size: float = 100_000.0) -> Dict[str, Any]:
+        """Return per-strategy metadata rows alongside combined portfolio performance metrics."""
         combined_trades = self.get_all_trades()
         combined_metrics = compute_performance_metrics(
             trades=[TradeRecord(**t) for t in combined_trades],
@@ -163,6 +177,7 @@ class PortfolioManager:
         }
 
     def get_all_trades(self) -> List[Dict[str, Any]]:
+        """Aggregate and chronologically sort all closed trades across portfolio strategies."""
         all_t: List[Dict[str, Any]] = []
         for s in self.strategies:
             all_t.extend(s.get("trades", []))
@@ -174,6 +189,7 @@ class PortfolioManager:
         principal_account_size: float = 100_000.0,
         export_html: bool = False,
     ) -> Dict[str, Any]:
+        """Compute the combined portfolio equity curve, institutional KPIs, and optional HTML report."""
         combined_trades = self.get_all_trades()
         metrics = compute_performance_metrics(
             trades=[TradeRecord(**t) for t in combined_trades],
@@ -259,6 +275,7 @@ ctx.stroke();
         strategy_names: Optional[List[str]] = None,
         metric: str = "DailyPnL",
     ) -> Dict[str, Any]:
+        """Compute a pairwise Pearson correlation matrix across portfolio strategies (DailyPnL or EquityCurve)."""
         selected = self.strategies
         if strategy_names:
             wanted = {n.strip().lower() for n in strategy_names}
@@ -309,6 +326,7 @@ ctx.stroke();
         combined_name: Optional[str] = None,
         principal_account_size: float = 100_000.0,
     ) -> Dict[str, Any]:
+        """Merge a Long-only and a Short-only portfolio strategy into a unified Long+Short entry."""
         long_s = self.find_strategy(long_identifier)
         short_s = self.find_strategy(short_identifier)
         if not long_s or not short_s:

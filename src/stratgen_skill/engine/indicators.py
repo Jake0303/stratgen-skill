@@ -9,6 +9,58 @@ from typing import Dict, Any, Callable, List, Optional
 import numpy as np
 import pandas as pd
 
+from stratgen_skill import __author__, __version__
+
+__all__ = [
+    "SIGNAL_CATALOG",
+    "sma",
+    "ema",
+    "wma",
+    "hma",
+    "zlema",
+    "rsi",
+    "macd",
+    "mom",
+    "roc",
+    "stoch_k",
+    "atr",
+    "zscore",
+    "bb_upper",
+    "bb_lower",
+    "donchian_high",
+    "donchian_low",
+    "keltner_upper",
+    "keltner_lower",
+    "choppiness_index",
+    "vwap",
+    "vroc",
+    "linear_regression_slope",
+    "linear_regression",
+    "time_series_forecast",
+    "kama",
+    "psar",
+    "supertrend",
+    "cci",
+    "mfi",
+    "adx",
+    "macd_signal",
+    "macd_hist",
+    "stoch_d",
+    "vwap_stddev_band",
+    "pivot_level",
+    "hurst_exponent",
+    "gap_up",
+    "gap_down",
+    "consecutive_higher_closes",
+    "consecutive_lower_closes",
+    "cross_above",
+    "cross_below",
+    "mirror_rule_to_short",
+    "normalize_rule_expression",
+    "validate_rule_expression",
+    "evaluate_rule",
+]
+
 
 SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "MovingAverage": [
@@ -73,16 +125,19 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
 
 
 def sma(series: np.ndarray, period: int) -> np.ndarray:
+    """Compute the Simple Moving Average over a rolling window of `period` bars."""
     p = max(1, int(period))
     return pd.Series(series).rolling(p, min_periods=p).mean().to_numpy(dtype=np.float64)
 
 
 def ema(series: np.ndarray, period: int) -> np.ndarray:
+    """Compute the Exponential Moving Average with span `period`."""
     p = max(1, int(period))
     return pd.Series(series).ewm(span=p, adjust=False, min_periods=p).mean().to_numpy(dtype=np.float64)
 
 
 def wma(series: np.ndarray, period: int) -> np.ndarray:
+    """Compute the Linearly Weighted Moving Average over `period` bars."""
     p = max(1, int(period))
     weights = np.arange(1, p + 1, dtype=np.float64)
     w_sum = weights.sum()
@@ -95,6 +150,7 @@ def wma(series: np.ndarray, period: int) -> np.ndarray:
 
 
 def hma(series: np.ndarray, period: int) -> np.ndarray:
+    """Compute the Hull Moving Average (`WMA(2*WMA(n/2) - WMA(n), sqrt(n))`)."""
     p = max(2, int(period))
     half = max(1, p // 2)
     sqrt_p = max(1, int(np.sqrt(p)))
@@ -103,6 +159,7 @@ def hma(series: np.ndarray, period: int) -> np.ndarray:
 
 
 def zlema(series: np.ndarray, period: int) -> np.ndarray:
+    """Compute the Zero-Lag Exponential Moving Average (NinjaTrader 8 parity)."""
     p = max(2, int(period))
     lag = max(1, (p - 1) // 2)
     s = pd.Series(series)
@@ -111,6 +168,7 @@ def zlema(series: np.ndarray, period: int) -> np.ndarray:
 
 
 def rsi(series: np.ndarray, period: int = 14) -> np.ndarray:
+    """Compute Wilder's Relative Strength Index (0-100 scale)."""
     p = max(2, int(period))
     delta = pd.Series(series).diff()
     gain = delta.clip(lower=0.0)
@@ -123,20 +181,24 @@ def rsi(series: np.ndarray, period: int = 14) -> np.ndarray:
 
 
 def macd(series: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -> np.ndarray:
+    """Compute the MACD line (`EMA(fast) - EMA(slow)`)."""
     return ema(series, fast) - ema(series, slow)
 
 
 def mom(series: np.ndarray, period: int = 10) -> np.ndarray:
+    """Compute absolute price momentum (`series[t] - series[t - period]`)."""
     p = max(1, int(period))
     return pd.Series(series).diff(p).to_numpy(dtype=np.float64)
 
 
 def roc(series: np.ndarray, period: int = 10) -> np.ndarray:
+    """Compute percentage Rate of Change over `period` bars."""
     p = max(1, int(period))
     return (pd.Series(series).pct_change(p) * 100.0).to_numpy(dtype=np.float64)
 
 
 def stoch_k(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) -> np.ndarray:
+    """Compute Fast Stochastic %K (0-100 scale) over the rolling `period` high-low range."""
     p = max(2, int(period))
     hh = pd.Series(high).rolling(p, min_periods=p).max()
     ll = pd.Series(low).rolling(p, min_periods=p).min()
@@ -145,6 +207,7 @@ def stoch_k(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 
 
 
 def atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) -> np.ndarray:
+    """Compute Wilder's Average True Range over `period` bars."""
     p = max(1, int(period))
     prev_close = pd.Series(close).shift(1)
     tr = pd.concat(
@@ -159,6 +222,7 @@ def atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) 
 
 
 def zscore(series: np.ndarray, period: int = 20) -> np.ndarray:
+    """Compute the rolling population Z-Score `(series - mean) / std`."""
     p = max(2, int(period))
     s = pd.Series(series)
     mean = s.rolling(p, min_periods=p).mean()
@@ -167,23 +231,27 @@ def zscore(series: np.ndarray, period: int = 20) -> np.ndarray:
 
 
 def bb_upper(series: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
+    """Compute the Bollinger Upper Band (`SMA + mult * StdDev`)."""
     p = max(2, int(period))
     s = pd.Series(series)
     return (s.rolling(p, min_periods=p).mean() + float(mult) * s.rolling(p, min_periods=p).std(ddof=0)).to_numpy(dtype=np.float64)
 
 
 def bb_lower(series: np.ndarray, period: int = 20, mult: float = 2.0) -> np.ndarray:
+    """Compute the Bollinger Lower Band (`SMA - mult * StdDev`)."""
     p = max(2, int(period))
     s = pd.Series(series)
     return (s.rolling(p, min_periods=p).mean() - float(mult) * s.rolling(p, min_periods=p).std(ddof=0)).to_numpy(dtype=np.float64)
 
 
 def donchian_high(high: np.ndarray, period: int = 20) -> np.ndarray:
+    """Compute the prior-bar-shifted Donchian Channel upper high over `period` bars."""
     p = max(1, int(period))
     return pd.Series(high).shift(1).rolling(p, min_periods=p).max().to_numpy(dtype=np.float64)
 
 
 def donchian_low(low: np.ndarray, period: int = 20) -> np.ndarray:
+    """Compute the prior-bar-shifted Donchian Channel lower low over `period` bars."""
     p = max(1, int(period))
     return pd.Series(low).shift(1).rolling(p, min_periods=p).min().to_numpy(dtype=np.float64)
 
@@ -667,12 +735,14 @@ def _shift1(arr: Any, n: int) -> np.ndarray:
 
 
 def cross_above(a: Any, b: Any, n: int) -> np.ndarray:
+    """Return a boolean array that is True on bars where series `a` crosses above series `b`."""
     a_arr = np.asarray(a, dtype=np.float64)
     b_arr = np.asarray(b, dtype=np.float64)
     return (a_arr > b_arr) & (_shift1(a_arr, n) <= _shift1(b_arr, n))
 
 
 def cross_below(a: Any, b: Any, n: int) -> np.ndarray:
+    """Return a boolean array that is True on bars where series `a` crosses below series `b`."""
     a_arr = np.asarray(a, dtype=np.float64)
     b_arr = np.asarray(b, dtype=np.float64)
     return (a_arr < b_arr) & (_shift1(a_arr, n) >= _shift1(b_arr, n))

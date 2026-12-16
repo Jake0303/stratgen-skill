@@ -12,7 +12,7 @@ from typing import Dict, Any, List, Optional
 
 import pandas as pd
 
-from stratgen_skill import __version__
+from stratgen_skill import __author__, __version__
 from stratgen_skill.auth import load_cloud_credentials, resolve_execution_mode
 from stratgen_skill.config import StratGenSettings, resolve_sector_symbols
 from stratgen_skill.updater import build_update_notice, check_for_updates
@@ -35,6 +35,8 @@ from stratgen_skill.engine.indicators import SIGNAL_CATALOG, mirror_rule_to_shor
 from stratgen_skill.engine.montecarlo import run_monte_carlo
 from stratgen_skill.engine.portfolio import PortfolioManager, compute_parameter_heatmap
 from stratgen_skill.engine.walkforward import run_walkforward
+
+__all__ = ["StratGenRouter"]
 
 
 class StratGenRouter:
@@ -68,6 +70,7 @@ class StratGenRouter:
         }
 
     def get_status(self) -> Dict[str, Any]:
+        """Return server version, active execution mode, global rules, workspace info, and update status."""
         mode_info = resolve_execution_mode(self.requested_mode)
         return {
             "status": "ok",
@@ -131,6 +134,7 @@ class StratGenRouter:
         return result
 
     def dispatch(self, tool_name: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Route an MCP tool call to the local Python engine or StratGen Cloud Pro backend."""
         arguments = args or {}
         # Local version check always runs against the installed client/MCP package
         if tool_name == "check_for_updates":

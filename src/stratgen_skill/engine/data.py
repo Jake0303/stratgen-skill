@@ -15,7 +15,15 @@ from typing import Dict, Any, List, Optional
 import numpy as np
 import pandas as pd
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import get_instrument_spec
+
+__all__ = [
+    "YAHOO_SYMBOL_ALIASES",
+    "FREE_DATA_SOURCES_GUIDE",
+    "generate_synthetic_ohlcv",
+    "DataRegistry",
+]
 
 
 YAHOO_SYMBOL_ALIASES: Dict[str, str] = {
@@ -200,6 +208,7 @@ class DataRegistry:
         symbol: str,
         timeframe: str = "Daily",
     ) -> Dict[str, Any]:
+        """Validate, normalize, and import a local OHLCV CSV file into the workspace registry."""
         path = Path(csv_path)
         if not path.exists():
             raise FileNotFoundError(f"CSV file not found: {csv_path}")
@@ -262,6 +271,7 @@ class DataRegistry:
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
     ) -> pd.DataFrame:
+        """Load OHLCV bars from cache or workspace CSV, falling back to deterministic synthetic data."""
         sym = symbol.strip().upper()
         key = f"{sym}_{timeframe}"
 
@@ -287,6 +297,7 @@ class DataRegistry:
         return df.reset_index(drop=True)
 
     def list_symbols(self) -> List[Dict[str, Any]]:
+        """List all imported workspace datasets alongside built-in synthetic sample symbols."""
         results: List[Dict[str, Any]] = []
         seen = set()
 

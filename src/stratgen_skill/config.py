@@ -6,9 +6,22 @@ import re
 from dataclasses import dataclass, field, asdict
 from typing import Dict, Any, Optional
 
+from stratgen_skill import __author__, __version__
+
+__all__ = [
+    "InstrumentSpec",
+    "DEFAULT_INSTRUMENTS",
+    "SECTOR_SYMBOL_GROUPS",
+    "resolve_sector_symbols",
+    "get_instrument_spec",
+    "StratGenSettings",
+]
+
 
 @dataclass
 class InstrumentSpec:
+    """Contract specification defining tick granularity, point multiplier, and asset class."""
+
     symbol: str
     tick_size: float
     point_value: float
@@ -56,6 +69,7 @@ def resolve_sector_symbols(symbol_or_sector: str) -> list[str]:
 
 
 def get_instrument_spec(symbol: str) -> InstrumentSpec:
+    """Look up the tick size and point value for a symbol, handling timeframe-suffixed tickers."""
     key = symbol.strip().upper()
     if key in DEFAULT_INSTRUMENTS:
         return DEFAULT_INSTRUMENTS[key]
@@ -145,16 +159,19 @@ class StratGenSettings:
     active_exit_signals: list[str] = field(default_factory=list)
 
     def max_allowed_dd_dollars(self) -> float:
+        """Compute the maximum allowable drawdown in dollars from explicit or percentage caps."""
         if self.max_dd_dollars is not None and self.max_dd_dollars > 0:
             return float(self.max_dd_dollars)
         return self.principal_account_size * (self.max_dd_pct_of_principal / 100.0)
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize settings to a dictionary including the derived drawdown dollar limit."""
         d = asdict(self)
         d["max_allowed_dd_dollars"] = self.max_allowed_dd_dollars()
         return d
 
     def update(self, **kwargs: Any) -> "StratGenSettings":
+        """Apply non-None keyword overrides to known settings fields in place and return self."""
         for k, v in kwargs.items():
             if v is not None and hasattr(self, k):
                 setattr(self, k, v)

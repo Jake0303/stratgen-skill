@@ -10,10 +10,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
-from stratgen_skill import __version__
+from stratgen_skill import __author__, __version__
 from stratgen_skill.engine.data import FREE_DATA_SOURCES_GUIDE
 from stratgen_skill.engine.indicators import SIGNAL_CATALOG
 from stratgen_skill.router import StratGenRouter
+
+__all__ = [
+    "TOOL_SPECS",
+    "get_tools_for_profile",
+    "StratGenMcpServer",
+    "main",
+]
 
 
 # Tool registry tagged by dynamic profile so LLMs only load needed schemas
@@ -860,6 +867,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
 
 
 def get_tools_for_profile(profile: str = "all") -> List[Dict[str, Any]]:
+    """Return MCP tool schema definitions filtered by the requested dynamic profile."""
     prof = (profile or "all").lower()
     allowed_map = {
         "discovery": {"discovery"},
@@ -980,6 +988,7 @@ class StratGenMcpServer:
             return False
 
     def handle_jsonrpc(self, request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Process a single MCP JSON-RPC 2.0 request and return a response dict (or None for notifications)."""
         req_id = request.get("id")
         method = request.get("method", "")
         params = request.get("params") or {}
@@ -1065,6 +1074,7 @@ class StratGenMcpServer:
         }
 
     def run_stdio(self) -> None:
+        """Serve MCP JSON-RPC 2.0 requests line-by-line over standard input/output."""
         self._stdio_active = True
         for line in sys.stdin:
             line = line.strip()
@@ -1082,6 +1092,7 @@ class StratGenMcpServer:
                 sys.stdout.flush()
 
     def run_http(self, host: str = "127.0.0.1", port: int = 5199) -> None:
+        """Start a multi-threaded Streamable HTTP MCP server on the specified host and port."""
         server_ref = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -1117,6 +1128,7 @@ class StratGenMcpServer:
 
 
 def main() -> None:
+    """Entry point for the `stratgen-mcp` console script, delegating to `stratgen_skill.cli.main`."""
     from stratgen_skill.cli import main as cli_main
 
     cli_main()

@@ -14,8 +14,19 @@ try:
 except ImportError:
     _HAS_NUMBA = False
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import StratGenSettings, get_instrument_spec
 from stratgen_skill.engine.indicators import evaluate_rule
+
+__all__ = [
+    "TradeRecord",
+    "extract_goal_metric_value",
+    "is_lower_better_goal_metric",
+    "compute_open_trade_max_drawdown",
+    "compute_performance_metrics",
+    "prepare_backtest_context",
+    "run_bar_close_backtest",
+]
 
 
 _EXIT_REASONS = (
@@ -295,6 +306,8 @@ if _HAS_NUMBA:
 
 @dataclass
 class TradeRecord:
+    """Immutable-style record of a single closed round-trip trade with full cost attribution."""
+
     symbol: str
     side: str  # "Long" | "Short"
     entry_time: str
@@ -311,6 +324,7 @@ class TradeRecord:
     is_oos: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize the trade record to a JSON-compatible dictionary."""
         return asdict(self)
 
 
@@ -341,6 +355,7 @@ def extract_goal_metric_value(metrics: Dict[str, Any], goal_metric: str = "RetDD
 
 
 def is_lower_better_goal_metric(goal_metric: str = "RetDD") -> bool:
+    """Return True when smaller values of `goal_metric` represent better performance (e.g., drawdown, fees)."""
     m = (goal_metric or "RetDD").strip().lower().replace("_", "")
     return m in ("drawdowndollar", "drawdownpercent", "lossrate", "totalfees")
 

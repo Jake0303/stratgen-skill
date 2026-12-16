@@ -6,6 +6,10 @@ from typing import Dict, Any, List, Optional
 
 import numpy as np
 
+from stratgen_skill import __author__, __version__
+
+__all__ = ["run_monte_carlo"]
+
 
 def run_monte_carlo(
     trades: List[Dict[str, Any]],

@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import StratGenSettings
 from stratgen_skill.engine.backtester import (
     TradeRecord,
@@ -16,6 +17,8 @@ from stratgen_skill.engine.backtester import (
     run_bar_close_backtest,
 )
 from stratgen_skill.engine.indicators import evaluate_rule, mirror_rule_to_short
+
+__all__ = ["run_walkforward"]
 
 
 def _format_rule_template(expr: Optional[str], p1: Optional[Any], p2: Optional[Any]) -> Optional[str]:

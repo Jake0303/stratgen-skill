@@ -19,8 +19,16 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import get_instrument_spec
 from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
+
+__all__ = [
+    "build_equity_vs_buyhold_html",
+    "build_ohlcv_trades_html",
+    "build_monte_carlo_html",
+    "save_chart_html",
+]
 
 
 def _fmt_money(val: float, signed: bool = False) -> str:
@@ -1112,6 +1120,7 @@ def save_chart_html(
     html_content: str,
     destination_path: Optional[str] = None,
 ) -> Path:
+    """Write a standalone HTML chart artifact to `destination_path` or `<workspace_dir>/charts/<filename>`."""
     if destination_path:
         out = Path(destination_path)
         out.parent.mkdir(parents=True, exist_ok=True)

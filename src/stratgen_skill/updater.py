@@ -15,7 +15,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from stratgen_skill import __version__
+from stratgen_skill import __author__, __version__
+
+__all__ = [
+    "DEFAULT_REPO_URL",
+    "DEFAULT_VERSION_URL",
+    "DEFAULT_TTL_SECONDS",
+    "DEFAULT_TIMEOUT_SECONDS",
+    "parse_version",
+    "is_newer_version",
+    "check_for_updates",
+    "build_update_notice",
+]
 
 
 DEFAULT_REPO_URL = "https://github.com/Jake0303/stratgen-skill"

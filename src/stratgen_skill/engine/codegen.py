@@ -15,8 +15,18 @@ import uuid
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
+from stratgen_skill import __author__, __version__
 from stratgen_skill.config import StratGenSettings, get_instrument_spec
 from stratgen_skill.engine.indicators import validate_rule_expression
+
+__all__ = [
+    "build_canonical_strategy_name",
+    "transpile_rule_for_platform",
+    "generate_ninjatrader8_code",
+    "generate_python_code",
+    "generate_tradestation_code",
+    "generate_multicharts_code",
+]
 
 
 def _timeframe_to_minutes_tag(timeframe: str) -> str:
@@ -636,6 +646,7 @@ def generate_ninjatrader8_code(
     wfo_windows_short: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
 ) -> Dict[str, Any]:
+    """Generate production-ready NinjaTrader 8 C# NinjaScript code for backtest or walk-forward deployment."""
     cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
     tf_tag = _timeframe_to_minutes_tag(timeframe)
     data_tag = f"{symbol.strip().lower()}{tf_tag}"
@@ -1489,6 +1500,7 @@ def generate_python_code(
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
 ) -> Dict[str, Any]:
+    """Generate a QuantConnect LEAN Python `QCAlgorithm` strategy for backtest or walk-forward execution."""
     cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
     spec = get_instrument_spec(symbol)
     sl_pct = settings.stop_loss_pct or 1.5
@@ -1862,6 +1874,7 @@ def generate_tradestation_code(
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
 ) -> Dict[str, Any]:
+    """Generate TradeStation EasyLanguage (`.els`) strategy code for backtest or walk-forward deployment."""
     return _generate_easylanguage_family(
         platform_key="tradestation",
         platform_label="TradeStation",
@@ -1885,6 +1898,7 @@ def generate_multicharts_code(
     wfo_windows: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
 ) -> Dict[str, Any]:
+    """Generate MultiCharts PowerLanguage (`.pla`) strategy code for backtest or walk-forward deployment."""
     return _generate_easylanguage_family(
         platform_key="multicharts",
         platform_label="MultiCharts",

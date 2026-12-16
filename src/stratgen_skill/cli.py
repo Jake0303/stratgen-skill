@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from stratgen_skill import __version__
+from stratgen_skill import __author__, __version__
 from stratgen_skill.auth import (
     DEFAULT_CLOUD_URL,
     clear_cloud_credentials,
@@ -18,8 +18,11 @@ from stratgen_skill.mcp_server import StratGenMcpServer
 from stratgen_skill.router import StratGenRouter
 from stratgen_skill.updater import check_for_updates
 
+__all__ = ["main"]
+
 
 def main() -> None:
+    """Parse CLI arguments and run subcommands or launch the MCP server (stdio/HTTP)."""
     parser = argparse.ArgumentParser(
         prog="stratgen-skill",
         description="StratGen Portable 5-Pillar Quant AI Skill & MCP Server (Free Python + Cloud Pro Tensor v2).",
