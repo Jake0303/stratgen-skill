@@ -35,7 +35,19 @@ TOOL_SPECS: List[Dict[str, Any]] = [
             "properties": {
                 "category": {
                     "type": "string",
-                    "enum": ["All", "MovingAverage", "BandsAndChannels", "Oscillators", "MeanReversionAndVolatility", "VolumeAndFlow"],
+                    "enum": [
+                        "All",
+                        "MovingAverage",
+                        "BandsAndChannels",
+                        "Oscillators",
+                        "MeanReversionAndVolatility",
+                        "VolumeAndFlow",
+                        "RegressionAndForecast",
+                        "PriceActionAndPatterns",
+                        "CandlestickAndChartPatterns",
+                        "ElliottWaveAndStructure",
+                        "CalendarAndMacro",
+                    ],
                 }
             },
         },

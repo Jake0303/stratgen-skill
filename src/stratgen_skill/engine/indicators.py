@@ -53,6 +53,37 @@ __all__ = [
     "gap_down",
     "consecutive_higher_closes",
     "consecutive_lower_closes",
+    "bar_range_percent",
+    "bullish_body_percent",
+    "bearish_body_percent",
+    "upper_wick_percent",
+    "lower_wick_percent",
+    "elliott_wave_retrace",
+    "elliott_wave_impulse_expansion",
+    "elliott_wave_corrective_compression",
+    "support_level",
+    "resistance_level",
+    "pattern_doji",
+    "pattern_hammer",
+    "pattern_inverted_hammer",
+    "pattern_hanging_man",
+    "pattern_shooting_star",
+    "pattern_morning_star",
+    "pattern_evening_star",
+    "pattern_dark_cloud_cover",
+    "pattern_piercing_line",
+    "pattern_three_white_soldiers",
+    "pattern_three_black_crows",
+    "pattern_stick_sandwich",
+    "pattern_upside_gap_two_crows",
+    "pattern_breakaway_gap",
+    "pattern_consolidation",
+    "pattern_flat_base",
+    "pattern_double_bottom",
+    "pattern_cup_and_handle",
+    "pattern_head_and_shoulders",
+    "period_return_pct",
+    "macro_event_flag",
     "cross_above",
     "cross_below",
     "mirror_rule_to_short",
@@ -120,6 +151,63 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "GapDown", "params": ["pct"], "default": [0.5], "description": "Opening gap down >= pct% vs prior Close (returns 1.0/0.0)"},
         {"name": "ConsecutiveHigherCloses", "params": ["bars"], "default": [3], "description": "N consecutive higher closes (returns 1.0/0.0)"},
         {"name": "ConsecutiveLowerCloses", "params": ["bars"], "default": [3], "description": "N consecutive lower closes (returns 1.0/0.0)"},
+        {"name": "BarRangePercent", "params": [], "default": [], "description": "Bar range as % of Open: ((High - Low) / Open) * 100"},
+        {"name": "BullishBodyPercent", "params": [], "default": [], "description": "Bullish candle body as % of Open (0 if Close <= Open)"},
+        {"name": "BearishBodyPercent", "params": [], "default": [], "description": "Bearish candle body as % of Open (0 if Open <= Close)"},
+        {"name": "UpperWickPercent", "params": [], "default": [], "description": "Upper wick size as % of body top (Desktop parity)"},
+        {"name": "LowerWickPercent", "params": [], "default": [], "description": "Lower wick size as % of body bottom (Desktop parity)"},
+        {"name": "OHLC", "params": [], "default": [], "description": "Bar average price (Open + High + Low + Close) / 4"},
+    ],
+    "CandlestickAndChartPatterns": [
+        {"name": "Doji", "params": [], "default": [], "description": "Doji indecision candlestick pattern (1.0/0.0)"},
+        {"name": "Hammer", "params": [], "default": [], "description": "Bullish Hammer reversal candlestick (1.0/0.0)"},
+        {"name": "InvertedHammer", "params": [], "default": [], "description": "Bullish Inverted Hammer candlestick (1.0/0.0)"},
+        {"name": "HangingMan", "params": [], "default": [], "description": "Bearish Hanging Man candlestick (1.0/0.0)"},
+        {"name": "ShootingStar", "params": [], "default": [], "description": "Bearish Shooting Star reversal candlestick (1.0/0.0)"},
+        {"name": "MorningStar", "params": [], "default": [], "description": "3-bar bullish Morning Star reversal (1.0/0.0)"},
+        {"name": "EveningStar", "params": [], "default": [], "description": "3-bar bearish Evening Star reversal (1.0/0.0)"},
+        {"name": "DarkCloudCover", "params": [], "default": [], "description": "2-bar bearish Dark Cloud Cover (1.0/0.0)"},
+        {"name": "PiercingLine", "params": [], "default": [], "description": "2-bar bullish Piercing Line reversal (1.0/0.0)"},
+        {"name": "ThreeWhiteSoldiers", "params": [], "default": [], "description": "3 consecutive strong bullish bars (1.0/0.0)"},
+        {"name": "ThreeBlackCrows", "params": [], "default": [], "description": "3 consecutive strong bearish bars (1.0/0.0)"},
+        {"name": "StickSandwich", "params": [], "default": [], "description": "3-bar Stick Sandwich bullish reversal (1.0/0.0)"},
+        {"name": "UpsideGapTwoCrows", "params": [], "default": [], "description": "3-bar bearish Upside Gap Two Crows (1.0/0.0)"},
+        {"name": "BreakawayGap", "params": [], "default": [], "description": "Breakaway gap with range/volume expansion (1.0/0.0)"},
+        {"name": "Consolidation", "params": ["period"], "default": [10], "description": "Tight price range consolidation zone (1.0/0.0)"},
+        {"name": "FlatBase", "params": ["period"], "default": [15], "description": "Horizontal flat base formation (1.0/0.0)"},
+        {"name": "DoubleBottom", "params": ["period"], "default": [20], "description": "W-shaped Double Bottom reversal pattern (1.0/0.0)"},
+        {"name": "CupAndHandle", "params": ["period"], "default": [30], "description": "Cup and Handle bullish continuation pattern (1.0/0.0)"},
+        {"name": "HeadAndShoulders", "params": ["period"], "default": [20], "description": "Head and Shoulders bearish reversal pattern (1.0/0.0)"},
+    ],
+    "ElliottWaveAndStructure": [
+        {"name": "ElliottWaveBullishRetrace382", "params": ["period"], "default": [20], "description": "Elliott Wave 38.2% bullish retracement level"},
+        {"name": "ElliottWaveBullishRetrace500", "params": ["period"], "default": [20], "description": "Elliott Wave 50.0% bullish retracement level"},
+        {"name": "ElliottWaveBullishRetrace618", "params": ["period"], "default": [20], "description": "Elliott Wave 61.8% bullish retracement level"},
+        {"name": "ElliottWaveBearishRetrace382", "params": ["period"], "default": [20], "description": "Elliott Wave 38.2% bearish retracement level"},
+        {"name": "ElliottWaveBearishRetrace500", "params": ["period"], "default": [20], "description": "Elliott Wave 50.0% bearish retracement level"},
+        {"name": "ElliottWaveBearishRetrace618", "params": ["period"], "default": [20], "description": "Elliott Wave 61.8% bearish retracement level"},
+        {"name": "ElliottWaveImpulseExpansion", "params": ["period"], "default": [20], "description": "Elliott Wave 1.618 impulse range expansion (1.0/0.0)"},
+        {"name": "ElliottWaveCorrectiveCompression", "params": ["period"], "default": [20], "description": "Elliott Wave 0.618 corrective range compression (1.0/0.0)"},
+        {"name": "Support", "params": ["period"], "default": [20], "description": "Rolling swing Support level"},
+        {"name": "Resistance", "params": ["period"], "default": [20], "description": "Rolling swing Resistance level"},
+    ],
+    "CalendarAndMacro": [
+        {"name": "YTD", "params": [], "default": [], "description": "Year-to-date % return from start of calendar year"},
+        {"name": "QTD", "params": [], "default": [], "description": "Quarter-to-date % return from start of calendar quarter"},
+        {"name": "MTD", "params": [], "default": [], "description": "Month-to-date % return from start of calendar month"},
+        {"name": "DayOfWeek", "params": [], "default": [], "description": "Day of week (Monday=0 .. Sunday=6)"},
+        {"name": "Month", "params": [], "default": [], "description": "Calendar month (January=1 .. December=12)"},
+        {"name": "Quarter", "params": [], "default": [], "description": "Calendar quarter (1..4)"},
+        {"name": "Hour", "params": [], "default": [], "description": "Bar hour of day (0..23)"},
+        {"name": "IsOPEXReport", "params": [], "default": [], "description": "Monthly options expiration Friday flag (1.0/0.0)"},
+        {"name": "IsJobs", "params": [], "default": [], "description": "US Non-Farm Payrolls Friday flag (1.0/0.0)"},
+        {"name": "IsOilEIACrudeReport", "params": [], "default": [], "description": "EIA Crude Oil Inventory report day flag (1.0/0.0)"},
+        {"name": "IsNatGasEIAStorageReport", "params": [], "default": [], "description": "EIA Natural Gas Storage report day flag (1.0/0.0)"},
+        {"name": "IsCPI", "params": [], "default": [], "description": "US CPI release window flag (1.0/0.0)"},
+        {"name": "IsPPI", "params": [], "default": [], "description": "US PPI release window flag (1.0/0.0)"},
+        {"name": "IsISM", "params": [], "default": [], "description": "ISM Manufacturing release window flag (1.0/0.0)"},
+        {"name": "IsHousing", "params": [], "default": [], "description": "US Housing Starts release window flag (1.0/0.0)"},
+        {"name": "IsHoliday", "params": [], "default": [], "description": "US market holiday-adjacent day flag (1.0/0.0)"},
     ],
 }
 
@@ -690,6 +778,7 @@ def consecutive_higher_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
     return out
 
 
+
 def consecutive_lower_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
     """StratGenV3 Desktop ConsecutiveLowerCloses(N) (returns 1.0/0.0)."""
     c = np.asarray(close_a, dtype=np.float64)
@@ -703,6 +792,390 @@ def consecutive_lower_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
     streak = pd.Series(dn).rolling(k, min_periods=k).sum().to_numpy(dtype=np.float64)
     out[k:] = np.where(streak[k:] >= k, 1.0, 0.0)
     return out
+
+
+def bar_range_percent(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray) -> np.ndarray:
+    """StratGenV3 Desktop BarRangePercent: ((High - Low) / Open) * 100."""
+    o = np.asarray(open_a, dtype=np.float64)
+    h = np.asarray(high_a, dtype=np.float64)
+    l = np.asarray(low_a, dtype=np.float64)
+    return np.where(np.abs(o) > 1e-12, ((h - l) / o) * 100.0, 0.0)
+
+
+def bullish_body_percent(open_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """StratGenV3 Desktop BullishBodyPercent: ((Close - Open) / Open) * 100 when Close > Open, else 0."""
+    o = np.asarray(open_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    return np.where((c > o) & (np.abs(o) > 1e-12), ((c - o) / o) * 100.0, 0.0)
+
+
+def bearish_body_percent(open_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """StratGenV3 Desktop BearishBodyPercent: ((Open - Close) / Open) * 100 when Open > Close, else 0."""
+    o = np.asarray(open_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    return np.where((o > c) & (np.abs(o) > 1e-12), ((o - c) / o) * 100.0, 0.0)
+
+
+def upper_wick_percent(open_a: np.ndarray, high_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """StratGenV3 Desktop UpperWickPercent: upper shadow as % of candle body top."""
+    o = np.asarray(open_a, dtype=np.float64)
+    h = np.asarray(high_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    top = np.where(c >= o, c, o)
+    return np.where(np.abs(top) > 1e-12, ((h - top) / top) * 100.0, 0.0)
+
+
+def lower_wick_percent(open_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """StratGenV3 Desktop LowerWickPercent: lower shadow as % of candle body bottom."""
+    o = np.asarray(open_a, dtype=np.float64)
+    l = np.asarray(low_a, dtype=np.float64)
+    c = np.asarray(close_a, dtype=np.float64)
+    bot = np.where(c >= o, o, c)
+    return np.where(np.abs(bot) > 1e-12, ((bot - l) / bot) * 100.0, 0.0)
+
+
+def elliott_wave_retrace(
+    high_a: np.ndarray,
+    low_a: np.ndarray,
+    period: int = 20,
+    ratio: float = 0.382,
+    bullish: bool = True,
+) -> np.ndarray:
+    """StratGenV3 Desktop Elliott Wave Fibonacci retracement level over prior `period` bars."""
+    hi = donchian_high(high_a, period)
+    lo = donchian_low(low_a, period)
+    span = hi - lo
+    if bullish:
+        return lo + span * float(ratio)
+    return hi - span * float(ratio)
+
+
+def elliott_wave_impulse_expansion(high_a: np.ndarray, low_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """StratGenV3 Desktop ElliottWaveImpulseExpansion: (Highest(P)-Lowest(P)) > (PrevHigh1-PrevLow1)*1.618."""
+    hi = donchian_high(high_a, period)
+    lo = donchian_low(low_a, period)
+    prev_h = _shift1(high_a, len(high_a))
+    prev_l = _shift1(low_a, len(low_a))
+    cond = (hi - lo) > ((prev_h - prev_l) * 1.618)
+    return np.where(np.isfinite(hi) & np.isfinite(prev_h) & cond, 1.0, 0.0)
+
+
+def elliott_wave_corrective_compression(high_a: np.ndarray, low_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """StratGenV3 Desktop ElliottWaveCorrectiveCompression: (Highest(P)-Lowest(P)) <= (PrevHigh1-PrevLow1)*0.618."""
+    hi = donchian_high(high_a, period)
+    lo = donchian_low(low_a, period)
+    prev_h = _shift1(high_a, len(high_a))
+    prev_l = _shift1(low_a, len(low_a))
+    cond = (hi - lo) <= ((prev_h - prev_l) * 0.618)
+    return np.where(np.isfinite(hi) & np.isfinite(prev_h) & cond, 1.0, 0.0)
+
+
+def support_level(low_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """Rolling swing Support level (prior `period`-bar low)."""
+    return donchian_low(low_a, period)
+
+
+def resistance_level(high_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """Rolling swing Resistance level (prior `period`-bar high)."""
+    return donchian_high(high_a, period)
+
+
+def pattern_doji(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Doji candlestick: tiny body <= 10% of full bar range (1.0/0.0)."""
+    rng = high_a - low_a
+    body = np.abs(close_a - open_a)
+    return np.where((rng > 1e-12) & (body <= 0.10 * rng), 1.0, 0.0)
+
+
+def pattern_hammer(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Bullish Hammer: small body near top of range with lower wick >= 2x body (1.0/0.0)."""
+    rng = high_a - low_a
+    body = np.abs(close_a - open_a)
+    lower_wick = np.minimum(open_a, close_a) - low_a
+    upper_wick = high_a - np.maximum(open_a, close_a)
+    prev_c = _shift1(close_a, len(close_a))
+    downtrend = np.isfinite(prev_c) & (close_a <= prev_c)
+    cond = (rng > 1e-12) & (body > 0) & (lower_wick >= 2.0 * body) & (upper_wick <= 0.5 * body) & downtrend
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_inverted_hammer(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Inverted Hammer: small body near bottom of range with upper wick >= 2x body after decline (1.0/0.0)."""
+    rng = high_a - low_a
+    body = np.abs(close_a - open_a)
+    lower_wick = np.minimum(open_a, close_a) - low_a
+    upper_wick = high_a - np.maximum(open_a, close_a)
+    prev_c = _shift1(close_a, len(close_a))
+    downtrend = np.isfinite(prev_c) & (close_a <= prev_c)
+    cond = (rng > 1e-12) & (body > 0) & (upper_wick >= 2.0 * body) & (lower_wick <= 0.5 * body) & downtrend
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_hanging_man(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Hanging Man: hammer shape occurring after an upswing (1.0/0.0)."""
+    rng = high_a - low_a
+    body = np.abs(close_a - open_a)
+    lower_wick = np.minimum(open_a, close_a) - low_a
+    upper_wick = high_a - np.maximum(open_a, close_a)
+    prev_c = _shift1(close_a, len(close_a))
+    uptrend = np.isfinite(prev_c) & (close_a > prev_c)
+    cond = (rng > 1e-12) & (body > 0) & (lower_wick >= 2.0 * body) & (upper_wick <= 0.5 * body) & uptrend
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_shooting_star(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Shooting Star: long upper wick >= 2x body near bottom of range after upswing (1.0/0.0)."""
+    rng = high_a - low_a
+    body = np.abs(close_a - open_a)
+    lower_wick = np.minimum(open_a, close_a) - low_a
+    upper_wick = high_a - np.maximum(open_a, close_a)
+    prev_c = _shift1(close_a, len(close_a))
+    uptrend = np.isfinite(prev_c) & (close_a > prev_c)
+    cond = (rng > 1e-12) & (body > 0) & (upper_wick >= 2.0 * body) & (lower_wick <= 0.5 * body) & uptrend
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_morning_star(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3-bar bullish Morning Star reversal (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    h1, l1 = _shift_n(high_a, 1, n), _shift_n(low_a, 1, n)
+    bar2_bear = c2 < o2
+    bar1_small = np.abs(c1 - o1) <= 0.35 * np.maximum(h1 - l1, 1e-12)
+    bar0_bull = (close_a > open_a) & (close_a > 0.5 * (o2 + c2))
+    return np.where(np.isfinite(c2) & bar2_bear & bar1_small & bar0_bull, 1.0, 0.0)
+
+
+def pattern_evening_star(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3-bar bearish Evening Star reversal (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    h1, l1 = _shift_n(high_a, 1, n), _shift_n(low_a, 1, n)
+    bar2_bull = c2 > o2
+    bar1_small = np.abs(c1 - o1) <= 0.35 * np.maximum(h1 - l1, 1e-12)
+    bar0_bear = (close_a < open_a) & (close_a < 0.5 * (o2 + c2))
+    return np.where(np.isfinite(c2) & bar2_bull & bar1_small & bar0_bear, 1.0, 0.0)
+
+
+def pattern_dark_cloud_cover(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """2-bar bearish Dark Cloud Cover reversal (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift1(open_a, n), _shift1(close_a, n)
+    cond = np.isfinite(c1) & (c1 > o1) & (open_a > c1) & (close_a < 0.5 * (o1 + c1)) & (close_a > o1)
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_piercing_line(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """2-bar bullish Piercing Line reversal (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift1(open_a, n), _shift1(close_a, n)
+    cond = np.isfinite(c1) & (c1 < o1) & (open_a < c1) & (close_a > 0.5 * (o1 + c1)) & (close_a < o1)
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_three_white_soldiers(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3 consecutive strong bullish bars with progressively higher closes (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    cond = (
+        np.isfinite(c2)
+        & (c2 > o2)
+        & (c1 > o1)
+        & (close_a > open_a)
+        & (c1 > c2)
+        & (close_a > c1)
+    )
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_three_black_crows(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3 consecutive strong bearish bars with progressively lower closes (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    cond = (
+        np.isfinite(c2)
+        & (c2 < o2)
+        & (c1 < o1)
+        & (close_a < open_a)
+        & (c1 < c2)
+        & (close_a < c1)
+    )
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_stick_sandwich(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3-bar Stick Sandwich: bearish, bullish, bearish with matching support closes (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    tol = np.maximum(np.abs(c2) * 0.0025, 1e-6)
+    cond = np.isfinite(c2) & (c2 < o2) & (c1 > o1) & (close_a < open_a) & (np.abs(close_a - c2) <= tol)
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_upside_gap_two_crows(open_a: np.ndarray, high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """3-bar bearish Upside Gap Two Crows reversal (1.0/0.0)."""
+    n = len(close_a)
+    o1, c1 = _shift_n(open_a, 1, n), _shift_n(close_a, 1, n)
+    o2, c2 = _shift_n(open_a, 2, n), _shift_n(close_a, 2, n)
+    cond = (
+        np.isfinite(c2)
+        & (c2 > o2)
+        & (c1 < o1)
+        & (c1 > c2)
+        & (close_a < open_a)
+        & (open_a >= o1)
+        & (close_a <= c1)
+        & (close_a > c2)
+    )
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_breakaway_gap(
+    open_a: np.ndarray,
+    high_a: np.ndarray,
+    low_a: np.ndarray,
+    close_a: np.ndarray,
+    vol_a: np.ndarray,
+) -> np.ndarray:
+    """Breakaway gap: opening gap beyond prior high/low with elevated volume or range (1.0/0.0)."""
+    n = len(close_a)
+    ph = _shift1(high_a, n)
+    pl = _shift1(low_a, n)
+    avg_vol = sma(vol_a, 20)
+    gap_up_bar = (open_a > ph) & (close_a > open_a)
+    gap_dn_bar = (open_a < pl) & (close_a < open_a)
+    vol_ok = np.where(np.isfinite(avg_vol) & (avg_vol > 0), vol_a >= avg_vol, True)
+    return np.where(np.isfinite(ph) & (gap_up_bar | gap_dn_bar) & vol_ok, 1.0, 0.0)
+
+
+def pattern_consolidation(high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray, period: int = 10) -> np.ndarray:
+    """Tight price range consolidation: N-bar range <= 1.5 * ATR(period) * 2 (1.0/0.0)."""
+    p = max(3, int(period))
+    hi = pd.Series(high_a).rolling(p, min_periods=p).max().to_numpy(dtype=np.float64)
+    lo = pd.Series(low_a).rolling(p, min_periods=p).min().to_numpy(dtype=np.float64)
+    span_pct = np.where(np.abs(close_a) > 1e-12, ((hi - lo) / close_a) * 100.0, np.nan)
+    return np.where(np.isfinite(span_pct) & (span_pct <= 2.5), 1.0, 0.0)
+
+
+def pattern_flat_base(high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray, period: int = 15) -> np.ndarray:
+    """Horizontal Flat Base: N-bar high-low range <= 5% with close near upper half (1.0/0.0)."""
+    p = max(5, int(period))
+    hi = pd.Series(high_a).rolling(p, min_periods=p).max().to_numpy(dtype=np.float64)
+    lo = pd.Series(low_a).rolling(p, min_periods=p).min().to_numpy(dtype=np.float64)
+    span_pct = np.where(np.abs(close_a) > 1e-12, ((hi - lo) / close_a) * 100.0, np.nan)
+    mid = 0.5 * (hi + lo)
+    return np.where(np.isfinite(span_pct) & (span_pct <= 5.0) & (close_a >= mid), 1.0, 0.0)
+
+
+def pattern_double_bottom(low_a: np.ndarray, close_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """W-shaped Double Bottom reversal: two similar lows separated by a bounce, closing above midpoint (1.0/0.0)."""
+    p = max(6, int(period))
+    half = p // 2
+    lo_recent = pd.Series(low_a).rolling(half, min_periods=half).min().to_numpy(dtype=np.float64)
+    lo_prior = _shift_n(lo_recent, half, len(low_a))
+    mid_high = pd.Series(close_a).rolling(p, min_periods=p).max().to_numpy(dtype=np.float64)
+    tol = np.maximum(np.abs(lo_prior) * 0.015, 1e-6)
+    cond = (
+        np.isfinite(lo_prior)
+        & (np.abs(lo_recent - lo_prior) <= tol)
+        & (close_a > 0.5 * (mid_high + lo_recent))
+    )
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_cup_and_handle(high_a: np.ndarray, low_a: np.ndarray, close_a: np.ndarray, period: int = 30) -> np.ndarray:
+    """Cup and Handle bullish continuation: deep prior trough followed by tight handle near highs (1.0/0.0)."""
+    p = max(12, int(period))
+    h_span = max(3, p // 5)
+    cup_hi = pd.Series(high_a).rolling(p, min_periods=p).max().to_numpy(dtype=np.float64)
+    cup_lo = pd.Series(low_a).rolling(p, min_periods=p).min().to_numpy(dtype=np.float64)
+    handle_lo = pd.Series(low_a).rolling(h_span, min_periods=h_span).min().to_numpy(dtype=np.float64)
+    depth = cup_hi - cup_lo
+    cond = (
+        np.isfinite(cup_hi)
+        & (depth > 1e-12)
+        & (handle_lo >= cup_lo + 0.5 * depth)
+        & (close_a >= cup_hi - 0.25 * depth)
+    )
+    return np.where(cond, 1.0, 0.0)
+
+
+def pattern_head_and_shoulders(high_a: np.ndarray, close_a: np.ndarray, period: int = 20) -> np.ndarray:
+    """Head and Shoulders bearish reversal: center peak higher than left/right shoulders with weak close (1.0/0.0)."""
+    p = max(9, int(period))
+    seg = max(3, p // 3)
+    right_sh = pd.Series(high_a).rolling(seg, min_periods=seg).max().to_numpy(dtype=np.float64)
+    head = _shift_n(right_sh, seg, len(high_a))
+    left_sh = _shift_n(right_sh, 2 * seg, len(high_a))
+    cond = np.isfinite(left_sh) & (head > left_sh) & (head > right_sh) & (close_a < 0.5 * (left_sh + right_sh))
+    return np.where(cond, 1.0, 0.0)
+
+
+def period_return_pct(dates: pd.Series, close_a: np.ndarray, mode: str = "YTD") -> np.ndarray:
+    """Compute calendar YTD, QTD, or MTD percentage return from the first bar of each period."""
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    dt = pd.to_datetime(dates)
+    m = mode.strip().upper()
+    if m == "YTD":
+        keys = dt.dt.year.to_numpy()
+    elif m == "QTD":
+        keys = (dt.dt.year * 10 + dt.dt.quarter).to_numpy()
+    else:
+        keys = (dt.dt.year * 100 + dt.dt.month).to_numpy()
+
+    out = np.zeros(n, dtype=np.float64)
+    anchor = c[0]
+    prev_key = keys[0]
+    for i in range(n):
+        if keys[i] != prev_key:
+            anchor = c[i]
+            prev_key = keys[i]
+        out[i] = ((c[i] - anchor) / anchor) * 100.0 if abs(anchor) > 1e-12 else 0.0
+    return out
+
+
+def macro_event_flag(dates: pd.Series, event_name: str) -> np.ndarray:
+    """Deterministic US macro calendar & report-day flag (1.0/0.0) for StratGenV3 macro signals."""
+    dt = pd.to_datetime(dates)
+    wd = dt.dt.dayofweek.to_numpy()  # Mon=0 .. Sun=6
+    day = dt.dt.day.to_numpy()
+    month = dt.dt.month.to_numpy()
+    ev = event_name.strip().upper()
+
+    if ev == "ISOPEXREPORT":
+        cond = (wd == 4) & (day >= 15) & (day <= 21)
+    elif ev == "ISJOBS":
+        cond = (wd == 4) & (day >= 1) & (day <= 7)
+    elif ev == "ISOILEIACRUDEREPORT":
+        cond = wd == 2  # Wednesday
+    elif ev == "ISNATGASEIASTORAGEREPORT":
+        cond = wd == 3  # Thursday
+    elif ev == "ISISM":
+        cond = (wd < 5) & (day <= 3)
+    elif ev == "ISCPI":
+        cond = (wd < 5) & (day >= 11) & (day <= 14)
+    elif ev == "ISPPI":
+        cond = (wd < 5) & (day >= 12) & (day <= 15)
+    elif ev == "ISHOUSING":
+        cond = (wd < 5) & (day >= 17) & (day <= 20)
+    elif ev == "ISHOLIDAY":
+        cond = (
+            ((month == 1) & (day <= 2))
+            | ((month == 7) & (day >= 3) & (day <= 5))
+            | ((month == 11) & (day >= 22) & (day <= 28) & (wd >= 3))
+            | ((month == 12) & (day >= 24) & (day <= 26))
+        )
+    else:
+        cond = np.zeros(len(dt), dtype=bool)
+    return np.where(cond, 1.0, 0.0)
 
 
 def _resolve_series_and_params(default_series: np.ndarray, args: tuple) -> tuple[np.ndarray, list]:
@@ -780,6 +1253,16 @@ def mirror_rule_to_short(expr: Optional[str], preserve_price_source: bool = Fals
         ("R2", "S2"),
         ("GapUp", "GapDown"),
         ("ConsecutiveHigherCloses", "ConsecutiveLowerCloses"),
+        ("BullishBodyPercent", "BearishBodyPercent"),
+        ("UpperWickPercent", "LowerWickPercent"),
+        ("Resistance", "Support"),
+        ("ElliottWaveBullishRetrace382", "ElliottWaveBearishRetrace382"),
+        ("ElliottWaveBullishRetrace500", "ElliottWaveBearishRetrace500"),
+        ("ElliottWaveBullishRetrace618", "ElliottWaveBearishRetrace618"),
+        ("Hammer", "ShootingStar"),
+        ("MorningStar", "EveningStar"),
+        ("PiercingLine", "DarkCloudCover"),
+        ("ThreeWhiteSoldiers", "ThreeBlackCrows"),
         ("CrossAbove", "CrossBelow"),
     ]
     if not preserve_price_source:
@@ -916,6 +1399,8 @@ def evaluate_rule(
     median_a = (high_a + low_a) / 2.0
     weighted_a = (high_a + low_a + 2.0 * close_a) / 4.0
     dates_s = df["Date"]
+    dt_s = pd.to_datetime(dates_s)
+    ohlc4_a = (open_a + high_a + low_a + close_a) / 4.0
     n_bars = len(df)
 
     def _call_1p(fn: Callable, default_p: int):
@@ -1095,6 +1580,81 @@ def evaluate_rule(
         "GAPDOWN": lambda pct=0.5: gap_down(open_a, close_a, pct),
         "ConsecutiveHigherCloses": lambda bars=3: consecutive_higher_closes(close_a, bars),
         "ConsecutiveLowerCloses": lambda bars=3: consecutive_lower_closes(close_a, bars),
+        # Bar Geometry & OHLC4
+        "OHLC": ohlc4_a,
+        "OHLC4": ohlc4_a,
+        "BarRangePercent": lambda: bar_range_percent(open_a, high_a, low_a),
+        "BullishBodyPercent": lambda: bullish_body_percent(open_a, close_a),
+        "BearishBodyPercent": lambda: bearish_body_percent(open_a, close_a),
+        "UpperWickPercent": lambda: upper_wick_percent(open_a, high_a, close_a),
+        "LowerWickPercent": lambda: lower_wick_percent(open_a, low_a, close_a),
+        # Elliott Wave & Support/Resistance
+        "ElliottWaveBullishRetrace382": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.382, True),
+        "ElliottWaveBullishRetrace500": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.500, True),
+        "ElliottWaveBullishRetrace618": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.618, True),
+        "ElliottWaveBearishRetrace382": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.382, False),
+        "ElliottWaveBearishRetrace500": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.500, False),
+        "ElliottWaveBearishRetrace618": lambda p=20: elliott_wave_retrace(high_a, low_a, p, 0.618, False),
+        "ElliottWaveImpulseExpansion": lambda p=20: elliott_wave_impulse_expansion(high_a, low_a, p),
+        "ElliottWaveCorrectiveCompression": lambda p=20: elliott_wave_corrective_compression(high_a, low_a, p),
+        "Support": lambda p=20: support_level(low_a, p),
+        "Resistance": lambda p=20: resistance_level(high_a, p),
+        # Candlestick & Structural Chart Patterns
+        "Doji": lambda: pattern_doji(open_a, high_a, low_a, close_a),
+        "Hammer": lambda: pattern_hammer(open_a, high_a, low_a, close_a),
+        "InvertedHammer": lambda: pattern_inverted_hammer(open_a, high_a, low_a, close_a),
+        "HangingMan": lambda: pattern_hanging_man(open_a, high_a, low_a, close_a),
+        "ShootingStar": lambda: pattern_shooting_star(open_a, high_a, low_a, close_a),
+        "MorningStar": lambda: pattern_morning_star(open_a, high_a, low_a, close_a),
+        "EveningStar": lambda: pattern_evening_star(open_a, high_a, low_a, close_a),
+        "DarkCloudCover": lambda: pattern_dark_cloud_cover(open_a, high_a, low_a, close_a),
+        "PiercingLine": lambda: pattern_piercing_line(open_a, high_a, low_a, close_a),
+        "ThreeWhiteSoldiers": lambda: pattern_three_white_soldiers(open_a, high_a, low_a, close_a),
+        "ThreeBlackCrows": lambda: pattern_three_black_crows(open_a, high_a, low_a, close_a),
+        "StickSandwich": lambda: pattern_stick_sandwich(open_a, high_a, low_a, close_a),
+        "UpsideGapTwoCrows": lambda: pattern_upside_gap_two_crows(open_a, high_a, low_a, close_a),
+        "BreakawayGap": lambda: pattern_breakaway_gap(open_a, high_a, low_a, close_a, vol_a),
+        "Consolidation": lambda p=10: pattern_consolidation(high_a, low_a, close_a, p),
+        "FlatBase": lambda p=15: pattern_flat_base(high_a, low_a, close_a, p),
+        "DoubleBottom": lambda p=20: pattern_double_bottom(low_a, close_a, p),
+        "CupAndHandle": lambda p=30: pattern_cup_and_handle(high_a, low_a, close_a, p),
+        "HeadAndShoulders": lambda p=20: pattern_head_and_shoulders(high_a, close_a, p),
+        # Periodic Returns & Calendar / Time / Macro Filters
+        "YTD": lambda: period_return_pct(dates_s, close_a, "YTD"),
+        "QTD": lambda: period_return_pct(dates_s, close_a, "QTD"),
+        "MTD": lambda: period_return_pct(dates_s, close_a, "MTD"),
+        "DayOfWeek": dt_s.dt.dayofweek.to_numpy(dtype=np.float64),
+        "Monday": 0.0,
+        "Tuesday": 1.0,
+        "Wednesday": 2.0,
+        "Thursday": 3.0,
+        "Friday": 4.0,
+        "Saturday": 5.0,
+        "Sunday": 6.0,
+        "Month": dt_s.dt.month.to_numpy(dtype=np.float64),
+        "January": 1.0,
+        "February": 2.0,
+        "March": 3.0,
+        "April": 4.0,
+        "May": 5.0,
+        "June": 6.0,
+        "July": 7.0,
+        "August": 8.0,
+        "September": 9.0,
+        "October": 10.0,
+        "November": 11.0,
+        "December": 12.0,
+        "Quarter": dt_s.dt.quarter.to_numpy(dtype=np.float64),
+        "Hour": dt_s.dt.hour.to_numpy(dtype=np.float64),
+        "IsOPEXReport": lambda: macro_event_flag(dates_s, "IsOPEXReport"),
+        "IsJobs": lambda: macro_event_flag(dates_s, "IsJobs"),
+        "IsOilEIACrudeReport": lambda: macro_event_flag(dates_s, "IsOilEIACrudeReport"),
+        "IsNatGasEIAStorageReport": lambda: macro_event_flag(dates_s, "IsNatGasEIAStorageReport"),
+        "IsCPI": lambda: macro_event_flag(dates_s, "IsCPI"),
+        "IsPPI": lambda: macro_event_flag(dates_s, "IsPPI"),
+        "IsISM": lambda: macro_event_flag(dates_s, "IsISM"),
+        "IsHousing": lambda: macro_event_flag(dates_s, "IsHousing"),
+        "IsHoliday": lambda: macro_event_flag(dates_s, "IsHoliday"),
     }
 
     if custom_signals:

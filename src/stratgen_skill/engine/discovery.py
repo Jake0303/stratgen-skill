@@ -102,6 +102,85 @@ def _canonical_signal_key(name: str) -> str:
         "FORECAST": "TIMESERIESFORECAST",
         "LINEARREGRESSIONSLOPE": "LINEARREGRESSIONSLOPE",
         "LRS": "LINEARREGRESSIONSLOPE",
+        # Bar geometry & OHLC4 & Price Action
+        "BARRANGE": "BARRANGE",
+        "BARRANGEPERCENT": "BARRANGE",
+        "BODYPERCENT": "CANDLEBODY",
+        "CANDLEBODY": "CANDLEBODY",
+        "BULLISHBODYPERCENT": "CANDLEBODY",
+        "BEARISHBODYPERCENT": "CANDLEBODY",
+        "WICK": "WICK",
+        "WICKPERCENT": "WICK",
+        "UPPERWICK": "WICK",
+        "LOWERWICK": "WICK",
+        "UPPERWICKPERCENT": "WICK",
+        "LOWERWICKPERCENT": "WICK",
+        "OHLC": "OHLC",
+        "OHLC4": "OHLC",
+        "PREVCLOSE": "PRICEACTION",
+        "PREVOHLC": "PRICEACTION",
+        "PRICEACTION": "PRICEACTION",
+        "VOLUME": "VOLUME",
+        "VOLUMESURGE": "VOLUME",
+        # Elliott Wave & Support/Resistance
+        "ELLIOTTWAVE": "ELLIOTTWAVE",
+        "EW": "ELLIOTTWAVE",
+        "ELLIOTTWAVERETRACE": "ELLIOTTWAVE",
+        "ELLIOTTWAVEIMPULSE": "ELLIOTTWAVE",
+        "ELLIOTTWAVEIMPULSEEXPANSION": "ELLIOTTWAVE",
+        "ELLIOTTWAVECOMPRESSION": "ELLIOTTWAVE",
+        "ELLIOTTWAVECORRECTIVECOMPRESSION": "ELLIOTTWAVE",
+        "SUPPORT": "SUPPORTRESISTANCE",
+        "RESISTANCE": "SUPPORTRESISTANCE",
+        "SUPPORTRESISTANCE": "SUPPORTRESISTANCE",
+        "SR": "SUPPORTRESISTANCE",
+        "FIBPIVOT": "FIBPIVOT",
+        "FIBPIVOTPOINT": "FIBPIVOT",
+        # Candlestick patterns (group + individual)
+        "CANDLESTICK": "CANDLESTICK",
+        "CANDLESTICKS": "CANDLESTICK",
+        "DOJI": "DOJI",
+        "HAMMER": "HAMMER",
+        "INVERTEDHAMMER": "INVERTEDHAMMER",
+        "HANGINGMAN": "HANGINGMAN",
+        "SHOOTINGSTAR": "SHOOTINGSTAR",
+        "MORNINGSTAR": "MORNINGSTAR",
+        "EVENINGSTAR": "EVENINGSTAR",
+        "DARKCLOUDCOVER": "DARKCLOUDCOVER",
+        "PIERCINGLINE": "PIERCINGLINE",
+        "THREEWHITESOLDIERS": "THREEWHITESOLDIERS",
+        "THREEBLACKCROWS": "THREEBLACKCROWS",
+        "STICKSANDWICH": "STICKSANDWICH",
+        "UPSIDEGAPTWOCROWS": "UPSIDEGAPTWOCROWS",
+        # Structural chart patterns (group + individual)
+        "CHARTPATTERN": "CHARTPATTERN",
+        "CHARTPATTERNS": "CHARTPATTERN",
+        "BREAKAWAYGAP": "BREAKAWAYGAP",
+        "CONSOLIDATION": "CONSOLIDATION",
+        "FLATBASE": "FLATBASE",
+        "DOUBLEBOTTOM": "DOUBLEBOTTOM",
+        "CUPANDHANDLE": "CUPANDHANDLE",
+        "HEADANDSHOULDERS": "HEADANDSHOULDERS",
+        # Periodic returns, Calendar & Macro
+        "YTD": "YTD",
+        "QTD": "QTD",
+        "MTD": "MTD",
+        "PERIODRETURN": "YTD",
+        "DAYOFWEEK": "DAYOFWEEK",
+        "MONTH": "MONTH",
+        "QUARTER": "QUARTER",
+        "HOUR": "HOUR",
+        "CALENDAR": "DAYOFWEEK",
+        "MACRO": "MACRO",
+        "ISOPEXREPORT": "ISOPEXREPORT",
+        "ISJOBS": "ISJOBS",
+        "ISOILEIACRUDEREPORT": "ISOILEIACRUDEREPORT",
+        "ISNATGASEIASTORAGEREPORT": "ISNATGASEIASTORAGEREPORT",
+        "ISCPI": "ISCPI",
+        "ISPPI": "ISPPI",
+        "ISISM": "ISISM",
+        "ISHOUSING": "ISHOUSING",
+        "ISHOLIDAY": "ISHOLIDAY",
     }
     return alias.get(k, k)
 
@@ -305,14 +384,19 @@ def build_atomic_signal_rules(signal_name: str, price_source: str = "Close") -> 
         ]
     if key == "BB":
         up = f"BB_UPPER({px}, 20, 2.0)" if px != "Close" else "BB_UPPER(20, 2.0)"
+        mid = f"BB_MID({px}, 20)" if px != "Close" else "BB_MID(20)"
         lo = f"BB_LOWER({px}, 20, 2.0)" if px != "Close" else "BB_LOWER(20, 2.0)"
         return [
             _item("BB_MR", f"{px} < {lo}", f"{px} > {up}"),
             _item("BB_Break", f"{px} > {up}", f"{px} < {lo}"),
+            _item("BB_MidCross", f"CrossAbove({px}, {mid})", f"CrossBelow({px}, {mid})"),
         ]
     if key == "DONCHIAN":
         return [
-            _item("Donchian_Break", f"{px} > DONCHIAN_HIGH(20)", f"{px} < DONCHIAN_LOW(20)"),
+            _item("Donchian_Break", f"{px} > DONCHIAN_HIGH(20)", f"{px} < DONCHIAN_LOW(20)",
+                  f"{px} > DONCHIAN_HIGH({{p}})", f"{px} < DONCHIAN_LOW({{p}})", [10, 20, 30], [10, 20, 30]),
+            _item("Donchian_MidCross", f"CrossAbove({px}, DONCHIAN_MID(20))", f"CrossBelow({px}, DONCHIAN_MID(20))",
+                  f"CrossAbove({px}, DONCHIAN_MID({{p}}))", f"CrossBelow({px}, DONCHIAN_MID({{p}}))", [10, 20, 30], [10, 20, 30]),
         ]
     if key == "MACD":
         m = f"MACD({px}, 12, 26, 9)" if px != "Close" else "MACD(12, 26, 9)"
@@ -362,6 +446,163 @@ def build_atomic_signal_rules(signal_name: str, price_source: str = "Close") -> 
             _item("LRS_CrossPos", f"CrossAbove({lrs}, 0)", f"CrossBelow({lrs}, 0)",
                   f"CrossAbove({lrs_tpl}, 0)", f"CrossBelow({lrs_tpl}, 0)", [10, 14, 20, 30], [10, 14, 20, 30]),
         ]
+    if key == "FIBPIVOT":
+        return [
+            _item("FibPivot_Break", f"{px} > FibR1()", f"{px} < FibS1()"),
+            _item("FibPivot_MR", f"{px} < FibS1()", f"{px} > FibR1()"),
+        ]
+    if key == "ELLIOTTWAVE":
+        return [
+            _item("EW_Retrace382", f"{px} > ElliottWaveBullishRetrace382(20)", f"{px} < ElliottWaveBearishRetrace382(20)",
+                  f"{px} > ElliottWaveBullishRetrace382({{p}})", f"{px} < ElliottWaveBearishRetrace382({{p}})", [14, 20, 30], [14, 20, 30]),
+            _item("EW_Retrace618", f"{px} > ElliottWaveBullishRetrace618(20)", f"{px} < ElliottWaveBearishRetrace618(20)",
+                  f"{px} > ElliottWaveBullishRetrace618({{p}})", f"{px} < ElliottWaveBearishRetrace618({{p}})", [14, 20, 30], [14, 20, 30]),
+            _item("EW_Impulse", "ElliottWaveImpulseExpansion(20) > 0", "ElliottWaveImpulseExpansion(20) > 0",
+                  "ElliottWaveImpulseExpansion({p}) > 0", "ElliottWaveImpulseExpansion({p}) > 0", [10, 20, 30], [10, 20, 30]),
+            _item("EW_Compression", "ElliottWaveCorrectiveCompression(20) > 0", "ElliottWaveCorrectiveCompression(20) > 0",
+                  "ElliottWaveCorrectiveCompression({p}) > 0", "ElliottWaveCorrectiveCompression({p}) > 0", [10, 20, 30], [10, 20, 30]),
+        ]
+    if key == "SUPPORTRESISTANCE":
+        return [
+            _item("SR_Break", f"CrossAbove({px}, Resistance(20))", f"CrossBelow({px}, Support(20))",
+                  f"CrossAbove({px}, Resistance({{p}}))", f"CrossBelow({px}, Support({{p}}))", [10, 20, 30], [10, 20, 30]),
+            _item("SR_Bounce", f"CrossAbove({px}, Support(20))", f"CrossBelow({px}, Resistance(20))",
+                  f"CrossAbove({px}, Support({{p}}))", f"CrossBelow({px}, Resistance({{p}}))", [10, 20, 30], [10, 20, 30]),
+        ]
+    if key == "BARRANGE":
+        return [
+            _item("BarRange_Exp", "BarRangePercent() > 1.0", "BarRangePercent() > 1.0",
+                  "BarRangePercent() > {p}", "BarRangePercent() > {p}", [0.5, 1.0, 1.5, 2.0], [0.5, 1.0, 1.5, 2.0]),
+            _item("BarRange_Quiet", "BarRangePercent() < 0.75", "BarRangePercent() < 0.75",
+                  "BarRangePercent() < {p}", "BarRangePercent() < {p}", [0.5, 0.75, 1.0], [0.5, 0.75, 1.0]),
+        ]
+    if key == "CANDLEBODY":
+        return [
+            _item("Body_Mom", "BullishBodyPercent() > 0.5", "BearishBodyPercent() > 0.5",
+                  "BullishBodyPercent() > {p}", "BearishBodyPercent() > {p}", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+            _item("Body_Rev", "BearishBodyPercent() > 0.5", "BullishBodyPercent() > 0.5",
+                  "BearishBodyPercent() > {p}", "BullishBodyPercent() > {p}", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+        ]
+    if key == "WICK":
+        return [
+            _item("Wick_Reversal", "LowerWickPercent() > 0.5", "UpperWickPercent() > 0.5",
+                  "LowerWickPercent() > {p}", "UpperWickPercent() > {p}", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+            _item("Wick_Exhaustion", "UpperWickPercent() > 0.5", "LowerWickPercent() > 0.5",
+                  "UpperWickPercent() > {p}", "LowerWickPercent() > {p}", [0.25, 0.5, 1.0], [0.25, 0.5, 1.0]),
+        ]
+    if key == "OHLC":
+        return [
+            _item("OHLC_Above", f"{px} > OHLC", f"{px} < OHLC"),
+            _item("OHLC_Cross", f"CrossAbove({px}, OHLC)", f"CrossBelow({px}, OHLC)"),
+        ]
+    if key == "PRICEACTION":
+        return [
+            _item("PrevClose_Mom", f"{px} > PrevClose1", f"{px} < PrevClose1"),
+            _item("PrevRange_Break", f"{px} > PrevHigh1", f"{px} < PrevLow1"),
+        ]
+    if key == "VOLUME":
+        return [
+            _item("Vol_Up", "Volume > PrevVolume1", "Volume > PrevVolume1"),
+            _item("Vol_AboveAvg", "Volume > SMA(Volume, 20)", "Volume > SMA(Volume, 20)"),
+        ]
+    if key == "CANDLESTICK":
+        return [
+            _item("Candle_HammerStar", "Hammer() > 0", "ShootingStar() > 0"),
+            _item("Candle_MorningEvening", "MorningStar() > 0", "EveningStar() > 0"),
+            _item("Candle_PiercingCloud", "PiercingLine() > 0", "DarkCloudCover() > 0"),
+            _item("Candle_SoldiersCrows", "ThreeWhiteSoldiers() > 0", "ThreeBlackCrows() > 0"),
+        ]
+    if key in (
+        "DOJI", "HAMMER", "INVERTEDHAMMER", "HANGINGMAN", "SHOOTINGSTAR",
+        "MORNINGSTAR", "EVENINGSTAR", "DARKCLOUDCOVER", "PIERCINGLINE",
+        "THREEWHITESOLDIERS", "THREEBLACKCROWS", "STICKSANDWICH", "UPSIDEGAPTWOCROWS",
+    ):
+        paired = {
+            "DOJI": ("Doji()", "Doji()"),
+            "HAMMER": ("Hammer()", "ShootingStar()"),
+            "INVERTEDHAMMER": ("InvertedHammer()", "HangingMan()"),
+            "HANGINGMAN": ("Hammer()", "HangingMan()"),
+            "SHOOTINGSTAR": ("Hammer()", "ShootingStar()"),
+            "MORNINGSTAR": ("MorningStar()", "EveningStar()"),
+            "EVENINGSTAR": ("MorningStar()", "EveningStar()"),
+            "DARKCLOUDCOVER": ("PiercingLine()", "DarkCloudCover()"),
+            "PIERCINGLINE": ("PiercingLine()", "DarkCloudCover()"),
+            "THREEWHITESOLDIERS": ("ThreeWhiteSoldiers()", "ThreeBlackCrows()"),
+            "THREEBLACKCROWS": ("ThreeWhiteSoldiers()", "ThreeBlackCrows()"),
+            "STICKSANDWICH": ("StickSandwich()", "UpsideGapTwoCrows()"),
+            "UPSIDEGAPTWOCROWS": ("StickSandwich()", "UpsideGapTwoCrows()"),
+        }
+        lf, sf = paired[key]
+        return [_item(f"Candle_{key}", f"{lf} > 0", f"{sf} > 0")]
+    if key == "CHARTPATTERN":
+        return [
+            _item("Pattern_BreakawayGap", "BreakawayGap() > 0", "BreakawayGap() > 0"),
+            _item("Pattern_Consolidation", "Consolidation(10) > 0", "Consolidation(10) > 0"),
+            _item("Pattern_FlatBase", "FlatBase(15) > 0", "FlatBase(15) > 0"),
+            _item("Pattern_DoubleBottomHS", "DoubleBottom(20) > 0", "HeadAndShoulders(20) > 0"),
+        ]
+    if key in ("BREAKAWAYGAP", "CONSOLIDATION", "FLATBASE", "DOUBLEBOTTOM", "CUPANDHANDLE", "HEADANDSHOULDERS"):
+        pat_map = {
+            "BREAKAWAYGAP": ("BreakawayGap()", "BreakawayGap()"),
+            "CONSOLIDATION": ("Consolidation(10)", "Consolidation(10)"),
+            "FLATBASE": ("FlatBase(15)", "FlatBase(15)"),
+            "DOUBLEBOTTOM": ("DoubleBottom(20)", "HeadAndShoulders(20)"),
+            "CUPANDHANDLE": ("CupAndHandle(30)", "HeadAndShoulders(20)"),
+            "HEADANDSHOULDERS": ("DoubleBottom(20)", "HeadAndShoulders(20)"),
+        }
+        lf, sf = pat_map[key]
+        return [_item(f"Pattern_{key}", f"{lf} > 0", f"{sf} > 0")]
+    if key in ("YTD", "QTD", "MTD"):
+        return [
+            _item(f"{key}_Pos", f"{key}() > 0", f"{key}() < 0",
+                  f"{key}() > {{p}}", f"{key}() < {{p}}", [0.0, 2.0, 5.0], [0.0, -2.0, -5.0]),
+            _item(f"{key}_MR", f"{key}() < -2.0", f"{key}() > 2.0",
+                  f"{key}() < {{p}}", f"{key}() > {{p}}", [-5.0, -2.0], [2.0, 5.0]),
+        ]
+    if key == "DAYOFWEEK":
+        return [
+            _item("DayOfWeek_Mon", "DayOfWeek == Monday", "DayOfWeek == Monday"),
+            _item("DayOfWeek_Fri", "DayOfWeek == Friday", "DayOfWeek == Friday"),
+        ]
+    if key == "MONTH":
+        return [
+            _item("Month_Q4", "Month >= October", "Month >= October"),
+            _item("Month_Jan", "Month == January", "Month == January"),
+        ]
+    if key == "QUARTER":
+        return [
+            _item("Quarter_Q4", "Quarter == 4", "Quarter == 4"),
+            _item("Quarter_Q1", "Quarter == 1", "Quarter == 1"),
+        ]
+    if key == "HOUR":
+        return [
+            _item("Hour_Morning", "Hour >= 9 && Hour < 12", "Hour >= 9 && Hour < 12"),
+            _item("Hour_Afternoon", "Hour >= 13 && Hour < 16", "Hour >= 13 && Hour < 16"),
+        ]
+    if key == "MACRO":
+        return [
+            _item("Macro_OPEX", "IsOPEXReport() > 0", "IsOPEXReport() > 0"),
+            _item("Macro_Jobs", "IsJobs() > 0", "IsJobs() > 0"),
+            _item("Macro_EIAOil", "IsOilEIACrudeReport() > 0", "IsOilEIACrudeReport() > 0"),
+            _item("Macro_EIANatGas", "IsNatGasEIAStorageReport() > 0", "IsNatGasEIAStorageReport() > 0"),
+        ]
+    if key in (
+        "ISOPEXREPORT", "ISJOBS", "ISOILEIACRUDEREPORT", "ISNATGASEIASTORAGEREPORT",
+        "ISCPI", "ISPPI", "ISISM", "ISHOUSING", "ISHOLIDAY",
+    ):
+        fn_map = {
+            "ISOPEXREPORT": "IsOPEXReport",
+            "ISJOBS": "IsJobs",
+            "ISOILEIACRUDEREPORT": "IsOilEIACrudeReport",
+            "ISNATGASEIASTORAGEREPORT": "IsNatGasEIAStorageReport",
+            "ISCPI": "IsCPI",
+            "ISPPI": "IsPPI",
+            "ISISM": "IsISM",
+            "ISHOUSING": "IsHousing",
+            "ISHOLIDAY": "IsHoliday",
+        }
+        fn = fn_map[key]
+        return [_item(f"Macro_{fn}", f"{fn}() > 0", f"{fn}() > 0")]
     return []
 
 

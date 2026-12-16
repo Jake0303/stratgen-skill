@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stratgen-skill"
-version = "0.13.0"
+version = "0.14.0"
 description = "Portable dynamic AI quantitative trading skill & MCP server for Gemini, Claude, and OpenAI — 5-Pillar validation, fast vectorized Python engine, full Portfolio Lab, and optional Tensor v2 Cloud Pro."
 readme = "README.md"
 license = { file = "LICENSE" }
