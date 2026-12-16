@@ -246,7 +246,10 @@ def test_codegen_transpiles_new_indicators():
     ts = generate_tradestation_code("ES", "Daily", rules, cfg)
     py = generate_python_code("ES", "Daily", rules, cfg)
     assert "KAMA(" in nt["code"]
-    assert "ParabolicSAR(" in nt["code"]
+    assert "ParitySuperTrendState" in nt["code"]
+    assert "ParityPsarState" in nt["code"]
+    assert "State == State.DataLoaded" in nt["code"]
+    assert "UpdateParityIndicators();" in nt["code"]
     assert "AdaptiveMovAvg(" in ts["code"]
     assert "MACDDiff(" in ts["code"]
     assert 'self._ind("KAMA"' in py["code"]

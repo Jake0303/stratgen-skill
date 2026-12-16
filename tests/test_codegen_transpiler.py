@@ -235,3 +235,115 @@ def test_separate_long_short_walkforward_and_independent_nt8_arrays_v070(tmp_pat
     assert "* Walk-Forward Windows (Short):" in nt["code"]
     assert "[L0]" in nt["code"] and "[S0]" in nt["code"]
     assert "switch (_activeLong)" in nt["code"] and "switch (_activeShort)" in nt["code"]
+    # Strategies without ZLEMA/SuperTrend/PSAR should not emit unused parity classes
+    assert "ParityZlemaState" not in nt["code"]
+    assert "ParitySuperTrendState" not in nt["code"]
+    assert "ParityPsarState" not in nt["code"]
+
+
+def test_nt8_exact_parity_series_for_zlema_supertrend_and_psar():
+    from stratgen_skill.config import StratGenSettings
+    from stratgen_skill.engine.codegen import generate_ninjatrader8_code, generate_python_code
+
+    rules = {
+        "long_entry": "CrossAbove(Close, ZLEMA(20))",
+        "short_entry": "Close < SuperTrend(14, 3.0) && Close < PSAR(0.02, 0.20)",
+        "long_exit": None,
+        "short_exit": None,
+    }
+    wfo_long = [
+        {
+            "is_start": "2013-01-01",
+            "oos_start": "2016-01-01",
+            "oos_end": "2017-01-01",
+            "selected_long_entry": "CrossAbove(Close, ZLEMA(10))",
+            "selected_stop_loss_dollars": 4000.0,
+            "selected_profit_target_dollars": 8000.0,
+            "risk_mode": "currency",
+        },
+        {
+            "is_start": "2014-01-01",
+            "oos_start": "2017-01-01",
+            "oos_end": "2018-01-01",
+            "selected_long_entry": "CrossAbove(Close, ZLEMA(30))",
+            "selected_stop_loss_dollars": 4000.0,
+            "selected_profit_target_dollars": 8000.0,
+            "risk_mode": "currency",
+        },
+    ]
+    wfo_short = [
+        {
+            "is_start": "2013-01-01",
+            "oos_start": "2016-01-01",
+            "oos_end": "2017-01-01",
+            "selected_short_entry": "Close < SuperTrend(10, 3.0) && Close < PSAR(0.02, 0.20)",
+            "selected_stop_loss_dollars": 4000.0,
+            "selected_profit_target_dollars": 8000.0,
+            "risk_mode": "currency",
+        },
+        {
+            "is_start": "2014-01-01",
+            "oos_start": "2017-01-01",
+            "oos_end": "2018-01-01",
+            "selected_short_entry": "Close < SuperTrend(20, 3.0) && Close < PSAR(0.02, 0.20)",
+            "selected_stop_loss_dollars": 4000.0,
+            "selected_profit_target_dollars": 8000.0,
+            "risk_mode": "currency",
+        },
+    ]
+
+    nt = generate_ninjatrader8_code(
+        strategy_name="GCTRParityTest",
+        symbol="GC",
+        rules=rules,
+        settings=StratGenSettings(stop_loss_dollars=4000.0, profit_target_dollars=8000.0),
+        mode="walkforward",
+        wfo_windows_long=wfo_long,
+        wfo_windows_short=wfo_short,
+        timeframe="Daily",
+    )
+    cs = nt["code"]
+    body_cs = cs.split("namespace NinjaTrader.NinjaScript.Strategies", 1)[1]
+
+    # 1. Exact ZLEMA floor-lag parity (never NT8 built-in ZLEMA ceiling lag in code body)
+    assert "ParityZlemaState" in body_cs
+    assert "Lag = Math.Max(1, (Period - 1) / 2);" in body_cs
+    assert "ZLEMA(" not in body_cs
+    assert "_sgZlema_Close_10 = new ParityZlemaState(this, 10);" in cs
+    assert "_sgZlema_Close_20 = new ParityZlemaState(this, 20);" in cs
+    assert "_sgZlema_Close_30 = new ParityZlemaState(this, 30);" in cs
+    # CrossAbove shifts [0] -> [1] cleanly on parity series
+    assert "_sgZlema_Close_10.Values[0]" in cs and "_sgZlema_Close_10.Values[1]" in cs
+
+    # 2. Exact recursive Wilder-ATR SuperTrend parity (never broken 1-bar stateless ternary)
+    assert "ParitySuperTrendState" in cs
+    assert "double alpha = 1.0 / Period;" in cs
+    assert "if (_isUp && c < finalLower) _isUp = false;" in cs
+    assert "_sgSuperTrend_10_3 = new ParitySuperTrendState(this, 10, 3);" in cs
+    assert "_sgSuperTrend_14_3 = new ParitySuperTrendState(this, 14, 3);" in cs
+    assert "_sgSuperTrend_20_3 = new ParitySuperTrendState(this, 20, 3);" in cs
+    assert "((Close[0] >= ((High[0] + Low[0]) * 0.5 -" not in cs
+
+    # 3. Exact PSAR parity
+    assert "ParityPsarState" in cs
+    assert "_sgPsar_0p02_0p2 = new ParityPsarState(this, 0.02, 0.2);" in cs
+    assert "ParabolicSAR(" not in cs
+
+    # 4. Initialized in State.DataLoaded and updated before BarsRequiredToTrade guard
+    assert "else if (State == State.DataLoaded)" in cs
+    update_pos = cs.index("UpdateParityIndicators();")
+    guard_pos = cs.index("if (CurrentBar < BarsRequiredToTrade) return;")
+    assert update_pos < guard_pos
+
+    # 5. QuantConnect Python code also supports SUPERTREND and PSAR and parses cleanly
+    qc = generate_python_code(
+        strategy_name="GCTRParityQC",
+        symbol="GC",
+        rules=rules,
+        settings=StratGenSettings(),
+        mode="backtest",
+        timeframe="Daily",
+    )
+    assert 'if kind == "SUPERTREND":' in qc["code"]
+    assert 'if kind == "PSAR":' in qc["code"]
+    ast.parse(qc["code"])

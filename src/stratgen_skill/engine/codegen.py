@@ -97,6 +97,37 @@ class _RuleTranspiler:
     def __init__(self, target: str):
         self.target = target  # "ninjatrader" | "quantconnect" | "tradestation" | "multicharts"
         self.used_indicators: List[tuple] = []
+        self.nt_zlema_series: Dict[tuple, str] = {}
+        self.nt_supertrend_series: Dict[tuple, str] = {}
+        self.nt_psar_series: Dict[tuple, str] = {}
+
+    @staticmethod
+    def _num_token(val: Any) -> str:
+        s = f"{float(val):g}" if isinstance(val, float) else str(int(val))
+        return s.replace("-", "m").replace(".", "p")
+
+    def _register_nt_zlema(self, src: str, period: int) -> str:
+        p = max(2, int(period))
+        key = (src, p)
+        if key not in self.nt_zlema_series:
+            self.nt_zlema_series[key] = f"_sgZlema_{src}_{p}"
+        return self.nt_zlema_series[key]
+
+    def _register_nt_supertrend(self, period: int, mult: float) -> str:
+        p = max(1, int(period))
+        m = float(mult) if float(mult) > 0.0 else 3.0
+        key = (p, m)
+        if key not in self.nt_supertrend_series:
+            self.nt_supertrend_series[key] = f"_sgSuperTrend_{p}_{self._num_token(m)}"
+        return self.nt_supertrend_series[key]
+
+    def _register_nt_psar(self, step: float, max_af: float) -> str:
+        st = max(1e-4, float(step))
+        mx = max(st, float(max_af))
+        key = (st, mx)
+        if key not in self.nt_psar_series:
+            self.nt_psar_series[key] = f"_sgPsar_{self._num_token(st)}_{self._num_token(mx)}"
+        return self.nt_psar_series[key]
 
     def transpile(self, expr: Optional[str]) -> str:
         if not expr or not expr.strip():
@@ -235,18 +266,22 @@ class _RuleTranspiler:
             if key == "HMA":
                 return f"HMA({nt_src}{p})[0]"
             if key == "ZLEMA":
-                return f"ZLEMA({nt_src}{p})[0]"
+                zl_src = price_src or "Close"
+                fld = self._register_nt_zlema(zl_src, p)
+                return f"{fld}.Values[0]"
             if key == "KAMA":
                 p_k = int(args[0]) if len(args) >= 1 else 10
                 return f"KAMA({nt_src}2, {p_k}, 30)[0]"
             if key == "PSAR":
                 st = float(args[0]) if len(args) >= 1 else 0.02
                 mx = float(args[1]) if len(args) >= 2 else 0.20
-                return f"ParabolicSAR({st:g}, {mx:g}, {st:g})[0]"
+                fld = self._register_nt_psar(st, mx)
+                return f"{fld}.Values[0]"
             if key == "SUPERTREND":
                 p_st = int(args[0]) if len(args) >= 1 else 10
                 m_st = float(args[1]) if len(args) >= 2 else 3.0
-                return f"((Close[0] >= ((High[0] + Low[0]) * 0.5 - {m_st:g} * ATR({p_st})[0])) ? ((High[0] + Low[0]) * 0.5 - {m_st:g} * ATR({p_st})[0]) : ((High[0] + Low[0]) * 0.5 + {m_st:g} * ATR({p_st})[0]))"
+                fld = self._register_nt_supertrend(p_st, m_st)
+                return f"{fld}.Values[0]"
             if key == "CCI":
                 return f"CCI({p})[0]"
             if key == "MFI":
@@ -777,6 +812,214 @@ def generate_ninjatrader8_code(
     long_switch_block = "\n".join(long_switch_cases)
     short_switch_block = "\n".join(short_switch_cases)
 
+    # Exact bar-by-bar parity series for ZLEMA (floor lag), SuperTrend (recursive Wilder ATR), and PSAR
+    has_parity_zlema = bool(nt.nt_zlema_series)
+    has_parity_st = bool(nt.nt_supertrend_series)
+    has_parity_psar = bool(nt.nt_psar_series)
+    has_any_parity = has_parity_zlema or has_parity_st or has_parity_psar
+
+    parity_field_lines: List[str] = []
+    parity_init_lines: List[str] = []
+    parity_update_lines: List[str] = []
+    parity_class_blocks: List[str] = []
+
+    for (zl_src, zl_p), fld in nt.nt_zlema_series.items():
+        parity_field_lines.append(f"    private ParityZlemaState {fld};")
+        parity_init_lines.append(f"        {fld} = new ParityZlemaState(this, {zl_p});")
+        parity_update_lines.append(f"      if ({fld} != null) {fld}.Update(CurrentBar, {zl_src});")
+
+    for (st_p, st_m), fld in nt.nt_supertrend_series.items():
+        parity_field_lines.append(f"    private ParitySuperTrendState {fld};")
+        parity_init_lines.append(f"        {fld} = new ParitySuperTrendState(this, {st_p}, {st_m:g});")
+        parity_update_lines.append(
+            f"      if ({fld} != null) {fld}.Update(CurrentBar, High[0], Low[0], Close[0], CurrentBar > 0 ? Close[1] : Close[0]);"
+        )
+
+    for (ps_st, ps_mx), fld in nt.nt_psar_series.items():
+        parity_field_lines.append(f"    private ParityPsarState {fld};")
+        parity_init_lines.append(f"        {fld} = new ParityPsarState(this, {ps_st:g}, {ps_mx:g});")
+        parity_update_lines.append(f"      if ({fld} != null) {fld}.Update(CurrentBar, High, Low);")
+
+    if has_parity_zlema:
+        parity_class_blocks.append("""    private sealed class ParityZlemaState
+    {
+      public readonly int Period;
+      public readonly int Lag;
+      public readonly Series<double> Values;
+      private double _ema;
+      private bool _initialized;
+      private int _lastBar = -1;
+
+      public ParityZlemaState(NinjaScriptBase owner, int period)
+      {
+        Period = Math.Max(2, period);
+        Lag = Math.Max(1, (Period - 1) / 2);
+        Values = new Series<double>(owner, MaximumBarsLookBack.Infinite);
+      }
+
+      public void Update(int bar, ISeries<double> src)
+      {
+        if (bar <= _lastBar) return;
+        _lastBar = bar;
+        if (bar < Lag)
+        {
+          Values[0] = double.NaN;
+          return;
+        }
+        double adjusted = src[0] + (src[0] - src[Lag]);
+        double alpha = 2.0 / (Period + 1.0);
+        if (!_initialized)
+        {
+          _ema = adjusted;
+          _initialized = true;
+        }
+        else
+        {
+          _ema = alpha * adjusted + (1.0 - alpha) * _ema;
+        }
+        Values[0] = (bar >= Lag + Period - 1) ? _ema : double.NaN;
+      }
+    }""")
+
+    if has_parity_st:
+        parity_class_blocks.append("""    private sealed class ParitySuperTrendState
+    {
+      public readonly int Period;
+      public readonly double Mult;
+      public readonly Series<double> Values;
+      private double _atr;
+      private double _prevUpper;
+      private double _prevLower;
+      private bool _isUp = true;
+      private int _lastBar = -1;
+
+      public ParitySuperTrendState(NinjaScriptBase owner, int period, double mult)
+      {
+        Period = Math.Max(1, period);
+        Mult = mult > 0.0 ? mult : 3.0;
+        Values = new Series<double>(owner, MaximumBarsLookBack.Infinite);
+      }
+
+      public void Update(int bar, double h, double l, double c, double prevC)
+      {
+        if (bar <= _lastBar) return;
+        _lastBar = bar;
+        double tr = bar == 0
+          ? (h - l)
+          : Math.Max(h - l, Math.Max(Math.Abs(h - prevC), Math.Abs(l - prevC)));
+        double alpha = 1.0 / Period;
+        _atr = bar == 0 ? tr : (alpha * tr + (1.0 - alpha) * _atr);
+        double atrVal = (bar >= Period - 1) ? _atr : 0.0;
+
+        double mid = 0.5 * (h + l);
+        double basicUpper = mid + Mult * atrVal;
+        double basicLower = mid - Mult * atrVal;
+        double finalUpper = (bar == 0 || basicUpper < _prevUpper || prevC > _prevUpper) ? basicUpper : _prevUpper;
+        double finalLower = (bar == 0 || basicLower > _prevLower || prevC < _prevLower) ? basicLower : _prevLower;
+        if (bar > 0)
+        {
+          if (_isUp && c < finalLower) _isUp = false;
+          else if (!_isUp && c > finalUpper) _isUp = true;
+        }
+        Values[0] = _isUp ? finalLower : finalUpper;
+        _prevUpper = finalUpper;
+        _prevLower = finalLower;
+      }
+    }""")
+
+    if has_parity_psar:
+        parity_class_blocks.append("""    private sealed class ParityPsarState
+    {
+      public readonly double Step;
+      public readonly double MaxAf;
+      public readonly Series<double> Values;
+      private bool _isUp = true;
+      private double _af;
+      private double _ep;
+      private double _sar;
+      private int _lastBar = -1;
+
+      public ParityPsarState(NinjaScriptBase owner, double step, double maxAf)
+      {
+        Step = Math.Max(1e-4, step);
+        MaxAf = Math.Max(Step, maxAf);
+        Values = new Series<double>(owner, MaximumBarsLookBack.Infinite);
+      }
+
+      public void Update(int bar, ISeries<double> high, ISeries<double> low)
+      {
+        if (bar <= _lastBar) return;
+        _lastBar = bar;
+        if (bar == 0)
+        {
+          _isUp = true;
+          _af = Step;
+          _ep = high[0];
+          _sar = low[0];
+          Values[0] = _sar;
+          return;
+        }
+        _sar = _sar + _af * (_ep - _sar);
+        if (_isUp)
+        {
+          _sar = bar >= 2 ? Math.Min(_sar, Math.Min(low[1], low[2])) : Math.Min(_sar, low[1]);
+          if (low[0] < _sar)
+          {
+            _isUp = false;
+            _sar = _ep;
+            _ep = low[0];
+            _af = Step;
+          }
+          else if (high[0] > _ep)
+          {
+            _ep = high[0];
+            _af = Math.Min(MaxAf, _af + Step);
+          }
+        }
+        else
+        {
+          _sar = bar >= 2 ? Math.Max(_sar, Math.Max(high[1], high[2])) : Math.Max(_sar, high[1]);
+          if (high[0] > _sar)
+          {
+            _isUp = true;
+            _sar = _ep;
+            _ep = high[0];
+            _af = Step;
+          }
+          else if (low[0] < _ep)
+          {
+            _ep = low[0];
+            _af = Math.Min(MaxAf, _af + Step);
+          }
+        }
+        Values[0] = _sar;
+      }
+    }""")
+
+    parity_fields_block = ("\n" + "\n".join(parity_field_lines) + "\n") if has_any_parity else ""
+    parity_dataloaded_block = (
+        "\n      else if (State == State.DataLoaded)\n      {\n"
+        + "\n".join(parity_init_lines)
+        + "\n      }"
+        if has_any_parity
+        else ""
+    )
+    parity_helpers_block = (
+        "\n"
+        + "\n\n".join(parity_class_blocks)
+        + "\n\n    private void UpdateParityIndicators()\n    {\n"
+        + "\n".join(parity_update_lines)
+        + "\n    }\n"
+        if has_any_parity
+        else ""
+    )
+    parity_onbar_call = (
+        "      // Update exact StratGen parity indicator series from CurrentBar == 0 (before BarsRequiredToTrade)\n"
+        "      UpdateParityIndicators();\n\n"
+        if has_any_parity
+        else ""
+    )
+
     exit_sess = bool(getattr(settings, "exit_on_session_close", False))
     sc_str = str(getattr(settings, "session_close_time", "15:30") or "15:30")
     sc_parts = sc_str.split(":")
@@ -826,6 +1069,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     private DateTime _oosStartDateS = DateTime.MinValue;
     private const double startingEquity = {settings.principal_account_size};
     private const int fixedPositionSize = {settings.contracts};
+{parity_fields_block}
 
     // Walk-Forward / Optimizable NinjaScript inputs (set UseWalkForwardSchedule = false for native NinjaTrader WFO)
     [NinjaScriptProperty]
@@ -951,8 +1195,9 @@ namespace NinjaTrader.NinjaScript.Strategies
         _mslS   = new double[{n_win_s}];
         _sessionCloseTime = new TimeSpan({sc_h}, {sc_m}, 0);
 {wf_config_block}
-      }}
+      }}{parity_dataloaded_block}
     }}
+{parity_helpers_block}
 
     private double CalcChoppinessIndex(int period)
     {{
@@ -1058,7 +1303,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
     protected override void OnBarUpdate()
     {{
-      if (CurrentBar < BarsRequiredToTrade) return;
+{parity_onbar_call}      if (CurrentBar < BarsRequiredToTrade) return;
 
       // Monthly PnL tracking & lockout reset
       int monthKey = Time[0].Year * 100 + Time[0].Month;
@@ -1389,6 +1634,55 @@ class {cls}(QCAlgorithm):
         if kind == "ATR":
             tr = np.maximum(h[-p:] - l[-p:], np.maximum(np.abs(h[-p:] - c[-p - 1:-1]), np.abs(l[-p:] - c[-p - 1:-1])))
             return float(np.mean(tr))
+        if kind == "SUPERTREND":
+            p_st = max(1, int(args[0])) if len(args) >= 1 else 10
+            m_st = float(args[1]) if len(args) >= 2 and float(args[1]) > 0 else 3.0
+            n_b = len(c)
+            alpha = 1.0 / p_st
+            atr_v = h[0] - l[0]
+            prev_u = 0.0
+            prev_l = 0.0
+            is_up = True
+            st_val = c[-1]
+            for i in range(n_b):
+                tr_i = (h[i] - l[i]) if i == 0 else max(h[i] - l[i], abs(h[i] - c[i - 1]), abs(l[i] - c[i - 1]))
+                atr_v = tr_i if i == 0 else (alpha * tr_i + (1.0 - alpha) * atr_v)
+                av = atr_v if i >= p_st - 1 else 0.0
+                mid = 0.5 * (h[i] + l[i])
+                bu = mid + m_st * av
+                bl = mid - m_st * av
+                fu = bu if (i == 0 or bu < prev_u or c[i - 1] > prev_u) else prev_u
+                fl = bl if (i == 0 or bl > prev_l or c[i - 1] < prev_l) else prev_l
+                if i > 0:
+                    if is_up and c[i] < fl:
+                        is_up = False
+                    elif not is_up and c[i] > fu:
+                        is_up = True
+                st_val = fl if is_up else fu
+                prev_u, prev_l = fu, fl
+            return float(st_val)
+        if kind == "PSAR":
+            af_step = max(1e-4, float(args[0])) if len(args) >= 1 else 0.02
+            af_max = max(af_step, float(args[1])) if len(args) >= 2 else 0.20
+            is_up = True
+            af = af_step
+            ep = h[0]
+            sar = l[0]
+            for i in range(1, len(h)):
+                sar = sar + af * (ep - sar)
+                if is_up:
+                    sar = min(sar, l[i - 1], l[i - 2]) if i >= 2 else min(sar, l[i - 1])
+                    if l[i] < sar:
+                        is_up, sar, ep, af = False, ep, l[i], af_step
+                    elif h[i] > ep:
+                        ep, af = h[i], min(af_max, af + af_step)
+                else:
+                    sar = max(sar, h[i - 1], h[i - 2]) if i >= 2 else max(sar, h[i - 1])
+                    if h[i] > sar:
+                        is_up, sar, ep, af = True, ep, h[i], af_step
+                    elif l[i] < ep:
+                        ep, af = l[i], min(af_max, af + af_step)
+            return float(sar)
         if kind == "MACD":
             f = int(args[0]) if len(args) > 0 else 12
             s = int(args[1]) if len(args) > 1 else 26
