@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from stratgen_skill import __author__, __version__
-from stratgen_skill.config import get_instrument_spec
+from stratgen_skill.config import get_instrument_spec, register_instrument_spec
 
 __all__ = [
     "YAHOO_SYMBOL_ALIASES",
@@ -32,16 +32,63 @@ YAHOO_SYMBOL_ALIASES: Dict[str, str] = {
     "NQ": "NQ=F",
     "MNQ": "NQ=F",
     "YM": "YM=F",
+    "MYM": "YM=F",
     "RTY": "RTY=F",
+    "M2K": "RTY=F",
+    "EMD": "EMD=F",
+    "FDAX": "^GDAXI",
+    "VX": "^VIX",
     "CL": "CL=F",
+    "MCL": "CL=F",
     "NG": "NG=F",
     "BZ": "BZ=F",
     "HO": "HO=F",
     "RB": "RB=F",
     "GC": "GC=F",
+    "MGC": "GC=F",
     "SI": "SI=F",
+    "SIL": "SI=F",
+    "HG": "HG=F",
+    "MHG": "HG=F",
+    "PL": "PL=F",
+    "PA": "PA=F",
+    "6A": "6A=F",
+    "6B": "6B=F",
+    "6C": "6C=F",
+    "6E": "6E=F",
+    "6J": "6J=F",
+    "6N": "6N=F",
+    "6S": "6S=F",
+    "M6A": "6A=F",
+    "M6B": "6B=F",
+    "M6E": "6E=F",
     "ZB": "ZB=F",
     "ZN": "ZN=F",
+    "ZF": "ZF=F",
+    "ZT": "ZT=F",
+    "UB": "UB=F",
+    "TN": "TN=F",
+    "ZC": "ZC=F",
+    "ZW": "ZW=F",
+    "ZS": "ZS=F",
+    "ZM": "ZM=F",
+    "ZL": "ZL=F",
+    "ZR": "ZR=F",
+    "ZO": "ZO=F",
+    "LE": "LE=F",
+    "GF": "GF=F",
+    "HE": "HE=F",
+    "DC": "DC=F",
+    "CC": "CC=F",
+    "KC": "KC=F",
+    "CT": "CT=F",
+    "SB": "SB=F",
+    "OJ": "OJ=F",
+    "LB": "LBS=F",
+    "BTC": "BTC=F",
+    "MBT": "BTC=F",
+    "ETH": "ETH=F",
+    "MET": "ETH=F",
     "BTCUSD": "BTC-USD",
     "ETHUSD": "ETH-USD",
     "SOLUSD": "SOL-USD",
@@ -207,6 +254,10 @@ class DataRegistry:
         csv_path: str,
         symbol: str,
         timeframe: str = "Daily",
+        point_value: Optional[float] = None,
+        tick_size: Optional[float] = None,
+        initial_margin: Optional[float] = None,
+        asset_class: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Validate, normalize, and import a local OHLCV CSV file into the workspace registry."""
         path = Path(csv_path)
@@ -246,6 +297,17 @@ class DataRegistry:
         df = df.dropna(subset=["Open", "High", "Low", "Close"]).reset_index(drop=True)
 
         sym = symbol.strip().upper()
+        if any(v is not None for v in (point_value, tick_size, initial_margin, asset_class)):
+            spec = register_instrument_spec(
+                symbol=sym,
+                point_value=point_value,
+                tick_size=tick_size,
+                initial_margin=initial_margin,
+                asset_class=asset_class,
+            )
+        else:
+            spec = get_instrument_spec(sym)
+
         out_file = self.data_dir / f"{sym}_{timeframe}.csv"
         df.to_csv(out_file, index=False)
         df.attrs["synthetic"] = False
@@ -262,6 +324,13 @@ class DataRegistry:
             "end_date": df["Date"].iloc[-1].strftime("%Y-%m-%d"),
             "synthetic": False,
             "stored_path": str(out_file),
+            "instrument_spec": {
+                "symbol": spec.symbol,
+                "tick_size": spec.tick_size,
+                "point_value": spec.point_value,
+                "initial_margin": spec.initial_margin,
+                "asset_class": spec.asset_class,
+            },
         }
 
     def load_bars(
@@ -306,6 +375,7 @@ class DataRegistry:
             sym = parts[0]
             tf = parts[1] if len(parts) > 1 else "Daily"
             df = self.load_bars(sym, tf)
+            spec = get_instrument_spec(sym)
             results.append(
                 {
                     "symbol": sym,
@@ -314,6 +384,10 @@ class DataRegistry:
                     "start_date": df["Date"].iloc[0].strftime("%Y-%m-%d"),
                     "end_date": df["Date"].iloc[-1].strftime("%Y-%m-%d"),
                     "source": "imported_csv",
+                    "point_value": spec.point_value,
+                    "tick_size": spec.tick_size,
+                    "initial_margin": spec.initial_margin,
+                    "asset_class": spec.asset_class,
                 }
             )
             seen.add(sym)
@@ -321,6 +395,7 @@ class DataRegistry:
         for sym in ("ES", "NQ", "YM", "RTY", "CL", "GC", "SPY", "BTCUSD"):
             if sym not in seen:
                 df = self.load_bars(sym, "Daily")
+                spec = get_instrument_spec(sym)
                 results.append(
                     {
                         "symbol": sym,
@@ -329,6 +404,10 @@ class DataRegistry:
                         "start_date": df["Date"].iloc[0].strftime("%Y-%m-%d"),
                         "end_date": df["Date"].iloc[-1].strftime("%Y-%m-%d"),
                         "source": "synthetic_sample",
+                        "point_value": spec.point_value,
+                        "tick_size": spec.tick_size,
+                        "initial_margin": spec.initial_margin,
+                        "asset_class": spec.asset_class,
                     }
                 )
         return results

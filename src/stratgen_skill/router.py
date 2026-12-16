@@ -152,7 +152,11 @@ class StratGenRouter:
         if not hasattr(self, "last_discovered_short_strategies"):
             self.last_discovered_short_strategies = []
         # Ensure live settings has all latest StratGenSettings fields even after hot-reload
-        if not hasattr(self.settings, "max_dd_dollars") or not hasattr(self.settings, "max_hold_bars_in_profit"):
+        if (
+            not hasattr(self.settings, "max_dd_dollars")
+            or not hasattr(self.settings, "max_hold_bars_in_profit")
+            or not hasattr(self.settings, "custom_instruments")
+        ):
             migrated = StratGenSettings()
             for k, v in vars(self.settings).items():
                 if hasattr(migrated, k):
@@ -196,11 +200,20 @@ class StratGenRouter:
         return {"status": "success", "symbols": self.data.list_symbols()}
 
     def _tool_import_csv_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        return self.data.import_csv(
+        result = self.data.import_csv(
             csv_path=args["csv_path"],
             symbol=args["symbol"],
             timeframe=args.get("timeframe", "Daily"),
+            point_value=args.get("point_value"),
+            tick_size=args.get("tick_size"),
+            initial_margin=args.get("initial_margin", args.get("init_margin")),
+            asset_class=args.get("asset_class", args.get("security_type")),
         )
+        if any(args.get(k) is not None for k in ("point_value", "tick_size", "initial_margin", "init_margin", "asset_class", "security_type")):
+            spec = result.get("instrument_spec")
+            if isinstance(spec, dict) and spec.get("symbol"):
+                self.settings.custom_instruments[spec["symbol"]] = spec
+        return result
 
     def _tool_fetch_yahoo_data(self, args: Dict[str, Any]) -> Dict[str, Any]:
         return self.data.fetch_yahoo_data(
