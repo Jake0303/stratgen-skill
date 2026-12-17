@@ -687,6 +687,7 @@ class StratGenRouter:
             "exit_on_session_close",
             "session_close_time",
             "trailing_stop_pct",
+            "trailing_stop_dollars",
             "max_hold_bars",
             "max_hold_bars_in_profit",
             "monthly_profit_target_dollars",
@@ -884,6 +885,7 @@ class StratGenRouter:
             "exit_on_session_close",
             "session_close_time",
             "trailing_stop_pct",
+            "trailing_stop_dollars",
             "max_hold_bars",
             "max_hold_bars_in_profit",
             "monthly_profit_target_dollars",
@@ -1033,7 +1035,15 @@ class StratGenRouter:
             df = df[df["Date"] >= start_dt].reset_index(drop=True)
 
         trial_cfg = deepcopy(self.settings)
-        for k in ("slippage_ticks", "round_trip_commission", "exit_on_bar_close", "principal_account_size", "contracts"):
+        for k in (
+            "slippage_ticks",
+            "round_trip_commission",
+            "exit_on_bar_close",
+            "trailing_stop_pct",
+            "trailing_stop_dollars",
+            "principal_account_size",
+            "contracts",
+        ):
             if k in args and args[k] is not None:
                 setattr(trial_cfg, k, args[k])
 
@@ -1528,6 +1538,12 @@ class StratGenRouter:
         name, sym, tf, rules, mode, wf_win, wf_l, wf_s = self._resolve_export_context(args)
         export_cfg = deepcopy(self.settings)
         src = self.last_walkforward or self.last_backtest
+        if src and isinstance(src.get("locked_final_params"), dict):
+            lfp = src["locked_final_params"]
+            if lfp.get("trailing_stop_dollars") is not None:
+                export_cfg.trailing_stop_dollars = float(lfp["trailing_stop_dollars"])
+            if lfp.get("trailing_stop_pct") is not None:
+                export_cfg.trailing_stop_pct = float(lfp["trailing_stop_pct"])
         if src and isinstance(src.get("global_rules_applied"), dict):
             gr = src["global_rules_applied"]
             if gr.get("exit_on_session_close") is not None:

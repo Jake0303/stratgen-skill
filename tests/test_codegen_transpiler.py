@@ -347,3 +347,71 @@ def test_nt8_exact_parity_series_for_zlema_supertrend_and_psar():
     assert 'if kind == "SUPERTREND":' in qc["code"]
     assert 'if kind == "PSAR":' in qc["code"]
     ast.parse(qc["code"])
+
+
+def test_nt8_wfo_trailing_stop_dollars_currency_math_and_open_final_window(tmp_path: Path):
+    """Regression test for three NT8 WFO codegen bugs:
+    1. trailing_stop_dollars serialized into _trL[i], _trS[i], LongTrailStop, ShortTrailStop.
+    2. useCurrency-aware dollar pullback math for trailDd on both Long and Short sides.
+    3. Final WFO window _endL[last] / _endS[last] emitted as DateTime(9999, 12, 31) so holdout/live trades aren't flattened.
+    """
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    upd = router.dispatch("update_stratgen_settings", {"trailing_stop_dollars": 3500.0})
+    assert upd["status"] == "success"
+
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "NQ",
+            "years": 6.0,
+            "windows": 3,
+            "in_sample_ratio": 0.50,
+            "reserve_blind_holdout_months": 6,
+            "long_entry_expression": "Close > SMA({p1})",
+            "short_entry_expression": "Close < SMA({p1})",
+            "p1_grid": [20, 50],
+            "sl_dollars_grid": [3000, 4000],
+            "pt_dollars_grid": [4000, 6000],
+        },
+    )
+    assert wf["status"] == "success"
+    win_count = wf["windows_completed"]
+    assert win_count >= 2
+    assert wf["locked_final_params"]["trailing_stop_dollars"] == 3500.0
+    assert wf["windows"][0]["selected_trailing_stop_dollars"] == 3500.0
+
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt["status"] == "success"
+    cs = nt["code"]
+
+    # 1. trailing_stop_dollars serialized into _trL, _trS, LongTrailStop, ShortTrailStop, and header comment
+    assert "private const bool useCurrency = true;" in cs
+    assert "LongTrailStop = 3500.0;" in cs
+    assert "ShortTrailStop = 3500.0;" in cs
+    assert "TR:3500 " in cs
+    for idx in range(win_count):
+        assert f"_trL[{idx}] = 3500.0;" in cs
+        assert f"_trS[{idx}] = 3500.0;" in cs
+
+    # 2. Dollar trail-stop pullback math guarded by useCurrency for both Long and Short
+    assert "(_peakFavPrice - Close[0]) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity)" in cs
+    assert "(Close[0] - _peakFavPrice) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity)" in cs
+    assert "(_peakFavPrice - Close[0]) / _peakFavPrice * 100.0" in cs
+    assert "(Close[0] - _peakFavPrice) / _peakFavPrice * 100.0" in cs
+
+    # 3. Final WFO window end date is open (9999-12-31), while earlier windows keep their historical oos_end
+    last_idx = win_count - 1
+    assert f"_endL[{last_idx}] = new DateTime(9999, 12, 31);" in cs
+    assert f"_endS[{last_idx}] = new DateTime(9999, 12, 31);" in cs
+    assert "_endL[0] = new DateTime(9999, 12, 31);" not in cs
+    assert "_endS[0] = new DateTime(9999, 12, 31);" not in cs
+
+    # Also verify backtest mode serializes trailing_stop_dollars properly
+    nt_bt = router.dispatch("generate_ninjatrader_code", {"mode": "backtest"})
+    assert nt_bt["status"] == "success"
+    assert "LongTrailStop = 3500.0;" in nt_bt["code"]
+    assert "ShortTrailStop = 3500.0;" in nt_bt["code"]
+    assert "_trL[0] = 3500.0;" in nt_bt["code"]
+    assert "_trS[0] = 3500.0;" in nt_bt["code"]
+    assert "_endL[0] = new DateTime(9999, 12, 31);" in nt_bt["code"]
+

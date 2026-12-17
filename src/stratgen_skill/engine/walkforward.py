@@ -115,7 +115,11 @@ def run_walkforward(
     eff_disable_sl = bool(disable_regular_sl or (use_monthly_grid and not has_explicit_regular))
     eff_disable_pt = bool(disable_regular_pt or (use_monthly_grid and not has_explicit_regular))
 
-    use_currency = bool(sl_dollars_grid or pt_dollars_grid or (use_monthly_grid and eff_disable_sl and eff_disable_pt))
+    use_currency = bool(
+        sl_dollars_grid
+        or pt_dollars_grid
+        or ((use_monthly_grid or bool(getattr(cfg, "trailing_stop_dollars", None))) and eff_disable_sl and eff_disable_pt)
+    )
     if eff_disable_sl:
         sl_candidates: List[Optional[float]] = [None]
     elif use_currency:
@@ -327,6 +331,8 @@ def run_walkforward(
                 "selected_profit_target_pct": 0.0 if (use_currency or sel_pt is None) else sel_pt,
                 "selected_stop_loss_dollars": (sel_sl or 0.0) if use_currency else 0.0,
                 "selected_profit_target_dollars": (sel_pt or 0.0) if use_currency else 0.0,
+                "selected_trailing_stop_pct": float(cfg.trailing_stop_pct or 0.0),
+                "selected_trailing_stop_dollars": float(cfg.trailing_stop_dollars or 0.0),
                 "selected_monthly_stop_loss_dollars": float(sel_msl) if sel_msl is not None else 0.0,
                 "selected_monthly_profit_target_dollars": float(sel_mpt) if sel_mpt is not None else 0.0,
                 "selected_p1": sel_p1,
@@ -375,6 +381,8 @@ def run_walkforward(
             "profit_target_pct": None if use_currency else fin_pt,
             "stop_loss_dollars": fin_sl if use_currency else None,
             "profit_target_dollars": fin_pt if use_currency else None,
+            "trailing_stop_pct": cfg.trailing_stop_pct,
+            "trailing_stop_dollars": cfg.trailing_stop_dollars,
             "monthly_stop_loss_dollars": fin_msl,
             "monthly_profit_target_dollars": fin_mpt,
             "p1": fin_p1,
