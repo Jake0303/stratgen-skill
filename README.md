@@ -58,49 +58,69 @@ For ChatGPT Actions / Custom GPTs, import [`openai/openapi.yaml`](openai/openapi
 **Sample Prompts**
 Nasdaq E-Mini Futures (NQ) Swing Trend Strategy
 ```
-Use stratgen-skill on NQ 1440 Minute bars to find a Long + Short swing NQ strategy on 1440-minute bars:
+/goal Build a Long & Short swing walk-forward trading strategy using the stratgen-skill
 
-- Initial search (2019–2020): 1 entry rule and 1 exit rule per side, only comparing High and Open against Keltner Channel Upper (mirrored Short on Low/Open vs Keltner Lower), $3,000–$5,000 SL and PT (step $1,000), no indicator/trail/N-bars/monthly exits, Ret/DD > 2.
-- Walk-forward the top 3 strategies from 2019 through end of data (365 IS days / 365 OOS days, reserve_blind_holdout_months=0).
-- Show the combined OOS aggregate metrics, animated Equity vs Buy & Hold chart, visual OHLCV trades chart, and 1,000-sim OOS Monte Carlo with median values and animated chart.
-- If the walk-forward OOS Ret/DD > 2, export full Walk-Forward NinjaTrader 8 C# code to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\ and stop there.
-```
-S&P500 E-Mini Futures (ES) Intraday Trend Strategy
-```
-Using stratgen, use my imported ES 1m dataset C:\Users\Jacob\AppData\Local\StratGen\Data\Server\ES1.csv
+## 1. Configuration
+- **Strategy Name:** "C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\Artemis2\NQTR.cs"
+- **Data File:**"C:\Users\Jacob\Desktop\NQ720.csv"
+- **Bar Type:** 720-minute bars only (do NOT resample)
+- **Session Flat Time:** swing no exit on session close
+- **NT8 Reference Format:** "C:\Users\Jacob\Desktop\walkforwardcodereference.txt"
 
-Find me a long/short intraday ES strategy on 1 minute bars using only ChoppinessIndex, VWAP, RSI, and VROC entry signals with Low prices and no indicator exits, a return to drawdown greater than 2, and max drawdown less than $25,000.
+### 3-Way Date Windows (Edit Here Only)
+- **IS Discovery Start (`IS_START`):** `2013-01-01`
+- **IS Discovery End (`IS_END`):** `2015-12-31`
+- **OOS Walk-Forward Start (`OOS_START`):** `2016-01-01`
+- **Final Blind Holdout (`RESERVE_HOLDOUT_MONTHS`):** `6` months (strictly excluded from WFO via `reserve_blind_holdout_months = 6`; sets `OOS_END = data_end - 6 months`)
+- **Walk-Forward Cadence:** Yearly rolling OOS (`365` days OOS, trained strictly on prior `365` days IS; pass `start_date = IS_START` to StratGen WFO so Window 1 trains on `IS_START..IS_END` and Window 1 OOS begins on `OOS_START`)
 
-Test a $500 to $2,000 stop loss step $500 and a $500 to $3,000 profit target step $500, no trail stop, no n bars exit, no n bars profit exit, and no monthly pt or monthly sl. Set 2 entry rules, no indicator exits, exit on session close at 15:30, from 2013-01-01 through 2015-12-31 using discover_strategies (top 10).
+## 2. Strategy Rules
+- **Direction Requirement:** **Long + Short (L + S) ONLY** (do NOT test Long-Only or Short-Only candidates). Test **both symmetric/mirrored L + S signals and asymmetric L + S signals** (including both `Joint` and `Separate L+S` walk-forward modes).
+- **Long Entry:** Trend Following (buy a breakout or pullback from a breakout)max 2 simple conditions available in StratGen. Range/test `p1` and/or `p2` per walk-forward window.
+- **Short Entry:** Trend Following (short a selloff or pullback from a selloff) max 2 simple conditions available in StratGen. Range/test `p1` and/or `p2` per walk-forward window.
+- **Exits:** Trail Stop test `$2,500` to `$4,500`, Profit Target test `$8,000` to `$10,000`Range/test exits per walk-forward window.
+- **Execution:**
+  - Position size: 1 contract
+  - Slippage: 2 ticks per side (verify exact instrument `tick_size` & `point_value` before discovery)
+  - Commissions: Included ($4 RT)
+  - Exit on bar close (`Calculate.OnBarClose`)
+  - Parity: Generate verbatim NinjaTrader 8 C# code matching StratGen backtest results
 
-Once complete, run continuous walk-forward via run_top_n_walkforward from 2013-01-01 to today with 1095d IS / 365d OOS (reserve_blind_holdout_months=0) for the top 10 strategies with auto_retry_separate_long_short=true and auto_generate_ninjatrader_code=true.
+## 3. Strict Zero-Peeking, One-Way Gate & Anti-Overfitting Protocol
+1. **Double Vault Lock:** Lock BOTH `OOS_START–OOS_END` AND the final `RESERVE_HOLDOUT_MONTHS` blind holdout during all rule discovery, feature selection, and grid design.
+2. **Deep IS-Only Discovery & Full 100-Candidate Frozen Pre-Registration Manifest:**
+   - Perform ALL discovery strictly on `IS_START–IS_END` using `stratgen-skill` (`discover_strategies` across all major signal families — Moving Averages, Bands/Channels, Oscillators, Mean Reversion/Volatility, Regression/Forecast, Price Action — plus `run_backtest` side-balance and parameter-plateau verification).
+   - Before running **any** OOS walk-forward, output and save a **Frozen Pre-Registration Manifest** containing **all `MAX_OOS_TRIALS = 100`** unique L + S candidates (do NOT stop short with a smaller manifest like 30–40), ordered `#1` to `#100` strictly by IS robustness (IS Ret/DD, positive IS contribution on both Long and Short sides, parameter plateau stability, IS trade frequency `>= 20` trades, and low degrees of freedom).
+   - Ensure the 100 pre-registered candidates systematically span:
+     - **Symmetric/mirrored L + S** (`~50` candidates) AND **asymmetric L + S** (`~50` candidates, e.g., Trend/Breakout Long + Mean-Reversion/Breakdown Short, Pullback Long + Momentum/Volatility Breakdown Short)
+     - Both **`Separate L+S`** (`run_separate_long_short_walkforward`) and **`Joint`** (`run_walkforward_analysis`) walk-forward modes
+     - Both **dollar-fixed** (`sl_dollars_grid` / `pt_dollars_grid`) and **tight percentage-scaled** (`sl_grid` / `pt_grid`) exit grids, plus **simple indicator-exit** variants and **tighter drawdown-capped** SL/monthly-SL variants
+   - Each manifest entry (`#1` through `#100`) MUST freeze: exact Long rule, exact Short rule, optional exit rules, exact `p1_grid`/`p2_grid`, exact SL/PT (and optional monthly SL/PT) grid, and WFO mode (`Joint` or `Separate L+S`).
+3. **One-Way Gate (No Feedback Snooping):**
+   - The moment OOS Trial `#1` runs, **IS discovery is permanently closed**.
+   - You are **STRICTLY FORBIDDEN** from: (a) running more IS scans after seeing any OOS result, (b) creating new rule variants or expanding grids after seeing OOS results, (c) mixing a Long leg from one OOS trial with a Short leg from another, or (d) re-ordering the manifest.
+   - Execute the frozen manifest strictly in order `#1 → #2 → ... → #100`. Stop at the **first** candidate that passes all OOS WFO + Monte Carlo criteria.
+   - If all `100` pre-registered candidates fail, **STOP and report NO PASSING STRATEGY** (do not exceed `MAX_OOS_TRIALS`).
+4. **One-Shot Sealed Blind Holdout (`RESERVE_HOLDOUT_MONTHS`):**
+   - Run `run_blind_holdout_backtest` **EXACTLY ONCE** on the single winning strategy using its final locked WFO parameters (zero re-optimization).
+   - If the blind holdout fails, **STOP and report the failure honestly**—never go back to pick another candidate.
+5. **Mandatory Audit & Proof of Work:**
+   - Report IS discovery metrics, the full 100-candidate Frozen Pre-Registration Manifest, every OOS trial (`1..N` out of `100`), full OOS WFO metrics + 1,000-sim OOS Monte Carlo, the 1-shot Blind Holdout result, and a causality audit proving `0` IS/OOS date overlaps and `0` post-OOS manifest modifications.
 
-After walk-forward completes:
-1. Run 1,000-simulation OOS Monte Carlo (run_monte_carlo_analysis with simulations=1000, oos_only=true) and report the Long Only / Short Only / Combined OOS summary plus Monte Carlo Median Net Profit, Median Max DD, and Median Ret/DD.
-2. Generate and embed ALL THREE interactive charts inline in chat:
-   - Walk-Forward Equity vs Buy & Hold (generate_equity_chart with source="walkforward", include_html=true)
-   - Monte Carlo Fan Chart (generate_monte_carlo_chart with include_html=true)
-   - OHLCV Trades Chart (generate_trades_chart with source="walkforward", include_html=true)
-3. If the walk-forward (or separate Long + Short fallback) passed with OOS Ret/DD > 2 and Max DD < $25,000, save the verbatim NinjaTrader 8 C# strategy file directly to C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\<canonical_filename>.cs and report the saved file path, then stop there.
-```
-Gasoline Futures (RB) Forecast Strategy
-```
-Use the stratgen skill to find me a swing Energy strategy (RB) on 1440 minute (Daily) bars using Yahoo Finance data (RB=F).
+## 4. Success Criteria
+### A. OOS Walk-Forward (`OOS_START–OOS_END`) & Monte Carlo
+- **Net Profit:** > $75,000
+- **Return to Drawdown:** > 2.0 (and 1,000-sim OOS Monte Carlo Median Ret/DD > 2.0)
+- **Max Drawdown:** < $30,000
+- **Sample Size & Concentration:** >= 80 OOS trades (or >= 8 trades/year) and no single trade > 35% of total Net Profit
+- **Side Contribution:** Both Long and Short sides must contribute positively
 
-Discovery (2019-01-01 through 2020-12-31):
-- Entry signals: LinearRegression, TimeSeriesForecast (1 entry rule, no indicator exits)
-- Monthly Stop Loss: $3,000 to $5,000 step $1,000
-- Monthly Profit Target: $3,000 to $5,000 step $1,000
-- Disable regular SL, regular PT, trailing stop, N-bars exit, and N-bars profit exit
-- Swing mode (no intraday session-close flattening)
-- Goal: Return to Drawdown > 2.0 (no Max DD % cap — use max_dd_pct = 100)
+### B. 1-Shot Final Blind Holdout (Last `RESERVE_HOLDOUT_MONTHS`)
+- **Net Profit:** > $0 (positive expectancy on untouched data)
+- **Max Drawdown:** < $30,000
 
-Walk-Forward Analysis:
-- Walk-forward the top 10 discovered strategies from 2019-01-01 through today with 365 in-sample days and 365 out-of-sample days (sweeping the same $3,000–$5,000 step $1,000 monthly SL/PT grids, no regular SL/PT, no blind holdout reservation)
-- Goal: OOS Return to Drawdown > 2.0 (max_dd_pct = 100)
-
-Code Export:
-- Once the walk-forward completes, if the winning strategy has OOS Return to Drawdown > 2.0, generate the Ninja code to my desktop. Chart trades, buy and hold compare and the monte carlo.
+### C. Verification
+- Verbatim StratGen NinjaTrader 8 C# strategy compiled with 0 errors against NT8 assemblies
 ```
 ## The 5 Chronological Pillars
 
