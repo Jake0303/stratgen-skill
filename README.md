@@ -164,6 +164,8 @@ Free users can pull real historical bars on demand (zero API keys required) or i
 | **`import_csv_data`** | Any symbol (NinjaTrader via [`StratGenDataPrinter.cs`](ninjatrader/StratGenDataPrinter.cs), TradeStation, TradingView, IBKR, Databento) | Any | Local CSV path |
 | **StratGen Cloud Pro** | **Clean, continuous, back-adjusted multi-year intraday & daily CME Futures & Equities** | `1m`, `5m`, `15m`, `1h`, `Daily` | `stratgen-skill login` (Tensor v2 + Cloud Persistence) |
 
+**See sampledata.csv for ideal data formatting to import for your backtesting stratgen-skill**
+
 ### Exporting Historical Data from NinjaTrader 8 (`StratGenDataPrinter`)
 
 This repository includes the free NinjaTrader 8 export strategy **[`ninjatrader/StratGenDataPrinter.cs`](ninjatrader/StratGenDataPrinter.cs)**, which dumps clean OHLCV + Open Interest CSV files (`Time,Open,High,Low,Close,Volume,OpenInterest`) ready to load directly into `import_csv_data`.
