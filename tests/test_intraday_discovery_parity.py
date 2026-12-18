@@ -286,7 +286,8 @@ def test_top_n_walkforward_auto_separate_ls_fallback_and_speed():
     assert fb is not None
     assert fb["triggered"] is True
     assert "long_only" in fb and "short_only" in fb and "combined" in fb
-    assert fb["combined"]["oos_trades"] == fb["long_only"]["oos_trades"] + fb["short_only"]["oos_trades"]
+    # Single-position unified replay enforces non-overlapping L+S execution (never exceeds 2-book sum)
+    assert 0 < fb["combined"]["oos_trades"] <= fb["long_only"]["oos_trades"] + fb["short_only"]["oos_trades"]
 
     # 2. Verify 1-minute speed optimization (100,000 bars x 24 SL/PT combos)
     n_bars = 100_000

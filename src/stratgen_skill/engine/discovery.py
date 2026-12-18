@@ -21,7 +21,7 @@ from stratgen_skill.engine.backtester import (
     run_bar_close_backtest,
 )
 from stratgen_skill.engine.indicators import evaluate_rule, mirror_rule_to_short
-from stratgen_skill.engine.walkforward import run_walkforward
+from stratgen_skill.engine.walkforward import replay_single_position_long_short, run_walkforward
 
 __all__ = [
     "build_atomic_signal_rules",
@@ -1507,36 +1507,63 @@ def run_top_n_walkforward(
             for sr in short_runs:
                 best_by_sym_s.setdefault(sr["symbol"], sr)
 
-            same_sym_pairs: List[Tuple[Tuple[int, float, float], Dict[str, Any], Dict[str, Any], List[Dict[str, Any]], Dict[str, Any]]] = []
+            same_sym_pairs: List[Tuple[Tuple[int, float, float], Dict[str, Any], Dict[str, Any], List[Dict[str, Any]], Dict[str, Any], Dict[str, Any]]] = []
             for sym_key in best_by_sym_l:
                 if sym_key not in best_by_sym_s:
                     continue
                 lr = best_by_sym_l[sym_key]
                 sr = best_by_sym_s[sym_key]
-                c_trades = sorted(
+                c_sym_df = (dfs_by_symbol or {}).get(sym_key, df)
+                # Exclude reserved blind holdout bars from OOS replay to prevent leakage
+                bh_info = lr["wfo"].get("blind_holdout") or {}
+                if bh_info.get("reserved") and bh_info.get("holdout_start_date"):
+                    replay_df = c_sym_df[c_sym_df["Date"] < pd.Timestamp(bh_info["holdout_start_date"])].reset_index(drop=True)
+                else:
+                    replay_df = c_sym_df
+
+                # Mandatory unified single-position OOS replay (exact NT8 parity)
+                replay_res = replay_single_position_long_short(
+                    df=replay_df,
+                    symbol=sym_key,
+                    long_windows=lr["wfo"]["windows"],
+                    short_windows=sr["wfo"]["windows"],
+                    settings=cfg,
+                    custom_signals=custom_signals,
+                    wf_mode=True,
+                    share_periodic_risk_across_sides=False,
+                    min_ret_dd_override=eff_min_ret_dd,
+                    max_dd_pct_override=eff_max_dd_pct,
+                    max_dd_dollars_override=eff_max_dd_dollars,
+                    is_oos=True,
+                )
+                c_trades = replay_res["trades"]
+                c_metrics = replay_res["metrics"]
+
+                # Diagnostic-only overlapping sum (independent 2-book stitch)
+                overlap_trades = sorted(
                     list(lr["wfo"]["oos_trades"]) + list(sr["wfo"]["oos_trades"]),
                     key=lambda t: t["exit_time"],
                 )
-                c_sym_df = (dfs_by_symbol or {}).get(sym_key, df)
-                c_metrics = compute_performance_metrics(
-                    trades=[TradeRecord(**t) for t in c_trades],
+                overlap_metrics = compute_performance_metrics(
+                    trades=[TradeRecord(**t) for t in overlap_trades],
                     principal_account_size=cfg.principal_account_size,
                     min_ret_dd=eff_min_ret_dd,
                     max_dd_pct_of_principal=eff_max_dd_pct,
                     max_dd_dollars=eff_max_dd_dollars,
-                    df=c_sym_df,
+                    df=replay_df,
                     symbol=sym_key,
                 )
+
                 score = (
                     1 if c_metrics["passed_gate"] else 0,
                     float(c_metrics["ret_dd"]),
                     float(c_metrics["net_profit"]),
                 )
-                same_sym_pairs.append((score, lr, sr, c_trades, c_metrics))
+                same_sym_pairs.append((score, lr, sr, c_trades, c_metrics, overlap_metrics))
 
             if same_sym_pairs:
                 same_sym_pairs.sort(key=lambda item: item[0], reverse=True)
-                _, chosen_l, chosen_s, combined_trades, combined_metrics = same_sym_pairs[0]
+                _, chosen_l, chosen_s, combined_trades, combined_metrics, overlap_metrics = same_sym_pairs[0]
                 best_sym = chosen_l["symbol"]
                 best_l = chosen_l["wfo"]
                 best_s = chosen_s["wfo"]
@@ -1560,9 +1587,14 @@ def run_top_n_walkforward(
                         "long": best_l["locked_final_params"],
                         "short": best_s["locked_final_params"],
                     },
+                    "locked_final_params_long": best_l["locked_final_params"],
+                    "locked_final_params_short": best_s["locked_final_params"],
                     "global_rules_applied": best_l["global_rules_applied"],
                     "rules": combined_rules,
                     "oos_metrics": combined_metrics,
+                    "overlapping_sum_metrics": {
+                        k: v for k, v in overlap_metrics.items() if k not in ("equity_curve", "daily_pnl")
+                    },
                     "windows": best_l["windows"],
                     "long_windows": best_l["windows"],
                     "short_windows": best_s["windows"],

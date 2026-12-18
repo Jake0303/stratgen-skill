@@ -34,7 +34,7 @@ from stratgen_skill.engine.discovery import build_dollar_grid, discover_strategi
 from stratgen_skill.engine.indicators import SIGNAL_CATALOG, mirror_rule_to_short, validate_rule_expression
 from stratgen_skill.engine.montecarlo import run_monte_carlo
 from stratgen_skill.engine.portfolio import PortfolioManager, compute_parameter_heatmap
-from stratgen_skill.engine.walkforward import run_walkforward
+from stratgen_skill.engine.walkforward import replay_single_position_long_short, run_walkforward
 
 __all__ = ["StratGenRouter"]
 
@@ -772,6 +772,24 @@ class StratGenRouter:
         self.settings.session_close_time = trial_cfg.session_close_time
         self.settings.max_dd_dollars = trial_cfg.max_dd_dollars
 
+        bh_top = best_wfo.get("blind_holdout") or {}
+        if bh_top.get("reserved"):
+            is_sep_ls = best_wfo.get("mode") == "separate_long_short_combined"
+            self.holdout_lock = {
+                "reserved": True,
+                "consumed": False,
+                "mode": best_wfo.get("mode", "joint"),
+                "symbol": win_sym,
+                "timeframe": timeframe,
+                "holdout_start_date": bh_top.get("holdout_start_date"),
+                "holdout_end_date": bh_top.get("holdout_end_date"),
+                "locked_params": best_wfo.get("locked_final_params_long") if is_sep_ls else best_wfo.get("locked_final_params"),
+                "locked_long_params": best_wfo.get("locked_final_params_long") if is_sep_ls else None,
+                "locked_short_params": best_wfo.get("locked_final_params_short") if is_sep_ls else None,
+                "locked_rules": best_wfo.get("rules"),
+                "locked_settings": deepcopy(trial_cfg),
+            }
+
         best_clean = {k: v for k, v in best_entry.items() if k != "_full_wfo"}
         ranked_clean = [{k: v for k, v in r.items() if k != "_full_wfo"} for r in res["ranked_results"]]
 
@@ -935,12 +953,16 @@ class StratGenRouter:
         self.holdout_lock = {
             "reserved": bh["reserved"],
             "consumed": False,
+            "mode": "joint",
             "symbol": res["symbol"],
             "timeframe": timeframe,
             "holdout_start_date": bh["holdout_start_date"],
             "holdout_end_date": bh["holdout_end_date"],
             "locked_params": res["locked_final_params"],
+            "locked_long_params": None,
+            "locked_short_params": None,
             "locked_rules": res["rules"],
+            "locked_settings": deepcopy(trial_cfg),
         }
 
         return {
@@ -1039,8 +1061,15 @@ class StratGenRouter:
             "slippage_ticks",
             "round_trip_commission",
             "exit_on_bar_close",
+            "exit_on_session_close",
+            "session_close_time",
             "trailing_stop_pct",
             "trailing_stop_dollars",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "monthly_stop_loss_dollars",
+            "monthly_profit_target_dollars",
+            "max_dd_dollars",
             "principal_account_size",
             "contracts",
         ):
@@ -1070,6 +1099,7 @@ class StratGenRouter:
             p2_grid=args.get("p2_grid"),
             min_ret_dd_override=args.get("min_ret_dd"),
             max_dd_pct_override=args.get("max_dd_pct"),
+            max_dd_dollars_override=args.get("max_dd_dollars"),
         )
 
         # 1. Independent Long-Only WFO
@@ -1089,21 +1119,50 @@ class StratGenRouter:
             **common_kw,
         )
 
-        # 3. Stitch Combined Both (L+S) OOS trades & metrics
-        combined_trades = sorted(
+        # 3. Mandatory Unified Single-Position OOS Replay (100% NinjaTrader 8 parity)
+        # Strictly exclude any reserved blind holdout bars so replay has zero holdout leakage.
+        bh = wf_long["blind_holdout"]
+        if bh.get("reserved") and bh.get("holdout_start_date"):
+            replay_df = df[df["Date"] < pd.Timestamp(bh["holdout_start_date"])].reset_index(drop=True)
+        else:
+            replay_df = df
+
+        eff_min_ret_dd = args.get("min_ret_dd") if args.get("min_ret_dd") is not None else trial_cfg.min_ret_dd
+        eff_max_dd_pct = args.get("max_dd_pct") if args.get("max_dd_pct") is not None else trial_cfg.max_dd_pct_of_principal
+        eff_max_dd_dollars = args.get("max_dd_dollars") if args.get("max_dd_dollars") is not None else getattr(trial_cfg, "max_dd_dollars", None)
+
+        replay_res = replay_single_position_long_short(
+            df=replay_df,
+            symbol=symbol,
+            long_windows=wf_long["windows"],
+            short_windows=wf_short["windows"],
+            settings=trial_cfg,
+            custom_signals=self.custom_signals,
+            wf_mode=True,
+            share_periodic_risk_across_sides=False,
+            min_ret_dd_override=eff_min_ret_dd,
+            max_dd_pct_override=eff_max_dd_pct,
+            max_dd_dollars_override=eff_max_dd_dollars,
+            is_oos=True,
+        )
+        combined_trades = replay_res["trades"]
+        combined_metrics = replay_res["metrics"]
+
+        # Diagnostic-only overlapping 2-book sum (independent Long + Short stitched without position blocking)
+        overlap_trades = sorted(
             wf_long["oos_trades"] + wf_short["oos_trades"],
             key=lambda t: t.get("exit_time", ""),
         )
-        combined_metrics = compute_performance_metrics(
-            trades=[TradeRecord(**t) for t in combined_trades],
+        overlap_metrics = compute_performance_metrics(
+            trades=[TradeRecord(**t) for t in overlap_trades],
             principal_account_size=trial_cfg.principal_account_size,
-            min_ret_dd=args.get("min_ret_dd") if args.get("min_ret_dd") is not None else trial_cfg.min_ret_dd,
-            max_dd_pct_of_principal=(
-                args.get("max_dd_pct") if args.get("max_dd_pct") is not None else trial_cfg.max_dd_pct_of_principal
-            ),
-            df=df,
+            min_ret_dd=eff_min_ret_dd,
+            max_dd_pct_of_principal=eff_max_dd_pct,
+            max_dd_dollars=eff_max_dd_dollars,
+            df=replay_df,
             symbol=symbol,
         )
+        overlap_metrics_clean = {k: v for k, v in overlap_metrics.items() if k not in ("equity_curve", "daily_pnl")}
 
         combined_rules = {
             "long_entry": wf_long["rules"].get("long_entry"),
@@ -1117,6 +1176,7 @@ class StratGenRouter:
             "timeframe": timeframe,
             "pillar": 3,
             "mode": "separate_long_short_combined",
+            "replay_mode": "single_position_unified",
             "wfo_start_date": wf_long["wfo_start_date"],
             "wfo_end_date": wf_long["wfo_end_date"],
             "windows_completed": wf_long["windows_completed"],
@@ -1128,6 +1188,7 @@ class StratGenRouter:
             "global_rules_applied": wf_long["global_rules_applied"],
             "rules": combined_rules,
             "oos_metrics": combined_metrics,
+            "overlapping_sum_metrics": overlap_metrics_clean,
             "windows": wf_long["windows"],
             "long_windows": wf_long["windows"],
             "short_windows": wf_short["windows"],
@@ -1135,16 +1196,19 @@ class StratGenRouter:
         }
         self.last_walkforward = combined_wf
 
-        bh = wf_long["blind_holdout"]
         self.holdout_lock = {
             "reserved": bh["reserved"],
             "consumed": False,
+            "mode": "separate_long_short_combined",
             "symbol": wf_long["symbol"],
             "timeframe": timeframe,
             "holdout_start_date": bh["holdout_start_date"],
             "holdout_end_date": bh["holdout_end_date"],
             "locked_params": wf_long["locked_final_params"],
+            "locked_long_params": wf_long["locked_final_params"],
+            "locked_short_params": wf_short["locked_final_params"],
             "locked_rules": combined_rules,
+            "locked_settings": deepcopy(trial_cfg),
         }
 
         added_portfolio: Dict[str, Any] = {}
@@ -1193,12 +1257,19 @@ class StratGenRouter:
             "status": "success",
             "pillar": 3,
             "mode": "separate_long_short_combined",
+            "replay_mode": "single_position_unified",
             "symbol": wf_long["symbol"],
             "risk_mode": wf_long["risk_mode"],
             "windows_completed": wf_long["windows_completed"],
             "long_oos_metrics": {k: v for k, v in wf_long["oos_metrics"].items() if k not in ("equity_curve", "daily_pnl")},
             "short_oos_metrics": {k: v for k, v in wf_short["oos_metrics"].items() if k not in ("equity_curve", "daily_pnl")},
             "combined_oos_metrics": {k: v for k, v in combined_metrics.items() if k not in ("equity_curve", "daily_pnl")},
+            "overlapping_sum_metrics": overlap_metrics_clean,
+            "overlap_drag": {
+                "trades_blocked_by_single_position": int(overlap_metrics["trades_count"] - combined_metrics["trades_count"]),
+                "net_profit_delta": round(float(combined_metrics["net_profit"] - overlap_metrics["net_profit"]), 2),
+                "ret_dd_delta": round(float(combined_metrics["ret_dd"] - overlap_metrics["ret_dd"]), 3),
+            },
             "long_windows": wf_long["windows"],
             "short_windows": wf_short["windows"],
             "portfolio_entries": added_portfolio,
@@ -1257,59 +1328,129 @@ class StratGenRouter:
         start_dt = pd.Timestamp(self.holdout_lock["holdout_start_date"])
         end_dt = pd.Timestamp(self.holdout_lock["holdout_end_date"])
 
-        # Load with 60-bar warmup so indicators are valid on day 1 of holdout
+        # Load with 250-bar warmup so slow indicators (e.g., 100/200-bar MAs) are valid on day 1 of holdout
         full_df = self.data.load_bars(symbol=symbol, timeframe=timeframe)
         holdout_mask = full_df["Date"] >= start_dt
         if not holdout_mask.any():
             return {"status": "error", "error": "No bars found in reserved blind holdout range."}
         first_idx = int(holdout_mask.idxmax())
-        warmup_start = max(0, first_idx - 60)
+        warmup_start = max(0, first_idx - 250)
         slice_df = full_df.iloc[warmup_start:].reset_index(drop=True)
 
-        locked_cfg = deepcopy(self.settings)
-        locked_params = self.holdout_lock["locked_params"]
-        if locked_params.get("risk_mode") == "currency":
-            locked_cfg.stop_loss_pct = None
-            locked_cfg.profit_target_pct = None
-            locked_cfg.stop_loss_dollars = locked_params.get("stop_loss_dollars")
-            locked_cfg.profit_target_dollars = locked_params.get("profit_target_dollars")
-        else:
-            locked_cfg.stop_loss_dollars = None
-            locked_cfg.profit_target_dollars = None
-            locked_cfg.stop_loss_pct = locked_params.get("stop_loss_pct")
-            locked_cfg.profit_target_pct = locked_params.get("profit_target_pct")
-
+        base_cfg = self.holdout_lock.get("locked_settings")
+        locked_cfg = deepcopy(base_cfg) if base_cfg is not None else deepcopy(self.settings)
         rules = self.holdout_lock["locked_rules"]
-        res = run_bar_close_backtest(
-            df=slice_df,
-            symbol=symbol,
-            long_entry_expr=rules.get("long_entry"),
-            short_entry_expr=rules.get("short_entry"),
-            long_exit_expr=rules.get("long_exit"),
-            short_exit_expr=rules.get("short_exit"),
-            settings=locked_cfg,
-            custom_signals=self.custom_signals,
-            is_oos=True,
+        locked_long_params = self.holdout_lock.get("locked_long_params")
+        locked_short_params = self.holdout_lock.get("locked_short_params")
+        is_separate_ls = (
+            self.holdout_lock.get("mode") == "separate_long_short_combined"
+            and locked_long_params is not None
+            and locked_short_params is not None
         )
-        # Filter strictly to trades entered during the unseen holdout period
-        blind_trades = [t for t in res["trades"] if pd.Timestamp(t["entry_time"]) >= start_dt]
-        from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
 
-        blind_metrics = compute_performance_metrics(
-            trades=[TradeRecord(**t) for t in blind_trades],
-            principal_account_size=locked_cfg.principal_account_size,
-            min_ret_dd=0.0,  # Pillar 5B graduation check: profitable on blind 6-month holdout
-            max_dd_pct_of_principal=locked_cfg.max_dd_pct_of_principal,
-            df=slice_df,
-            symbol=symbol,
-        )
+        if is_separate_ls:
+            def _params_to_holdout_win(params: Dict[str, Any], side: str) -> Dict[str, Any]:
+                use_cur = params.get("risk_mode") == "currency"
+                return {
+                    "oos_start": start_dt.strftime("%Y-%m-%d"),
+                    "oos_end": end_dt.strftime("%Y-%m-%d"),
+                    "risk_mode": "currency" if use_cur else "percent",
+                    "selected_stop_loss_pct": 0.0 if use_cur else float(params.get("stop_loss_pct") or 0.0),
+                    "selected_profit_target_pct": 0.0 if use_cur else float(params.get("profit_target_pct") or 0.0),
+                    "selected_stop_loss_dollars": float(params.get("stop_loss_dollars") or 0.0) if use_cur else 0.0,
+                    "selected_profit_target_dollars": float(params.get("profit_target_dollars") or 0.0) if use_cur else 0.0,
+                    "selected_trailing_stop_pct": float(params.get("trailing_stop_pct") or 0.0),
+                    "selected_trailing_stop_dollars": float(params.get("trailing_stop_dollars") or 0.0),
+                    "selected_max_hold_bars": int(params.get("max_hold_bars") or getattr(locked_cfg, "max_hold_bars", 0) or 0),
+                    "selected_max_hold_bars_in_profit": int(
+                        params.get("max_hold_bars_in_profit") or getattr(locked_cfg, "max_hold_bars_in_profit", 0) or 0
+                    ),
+                    "selected_monthly_stop_loss_dollars": float(params.get("monthly_stop_loss_dollars") or 0.0),
+                    "selected_monthly_profit_target_dollars": float(params.get("monthly_profit_target_dollars") or 0.0),
+                    "selected_long_entry": rules.get("long_entry") if side == "long" else None,
+                    "selected_long_exit": rules.get("long_exit") if side == "long" else None,
+                    "selected_short_entry": rules.get("short_entry") if side == "short" else None,
+                    "selected_short_exit": rules.get("short_exit") if side == "short" else None,
+                }
+
+            replay_res = replay_single_position_long_short(
+                df=slice_df,
+                symbol=symbol,
+                long_windows=[_params_to_holdout_win(locked_long_params, "long")],
+                short_windows=[_params_to_holdout_win(locked_short_params, "short")],
+                settings=locked_cfg,
+                custom_signals=self.custom_signals,
+                wf_mode=False,
+                share_periodic_risk_across_sides=False,
+                min_entry_date=start_dt.strftime("%Y-%m-%d"),
+                min_ret_dd_override=0.0,
+                max_dd_pct_override=locked_cfg.max_dd_pct_of_principal,
+                is_oos=True,
+            )
+            blind_metrics = replay_res["metrics"]
+            locked_params = {
+                "long": locked_long_params,
+                "short": locked_short_params,
+            }
+            replay_mode = "single_position_unified_long_short"
+        else:
+            locked_params = self.holdout_lock["locked_params"]
+            if locked_params.get("risk_mode") == "currency":
+                locked_cfg.stop_loss_pct = None
+                locked_cfg.profit_target_pct = None
+                locked_cfg.stop_loss_dollars = locked_params.get("stop_loss_dollars")
+                locked_cfg.profit_target_dollars = locked_params.get("profit_target_dollars")
+            else:
+                locked_cfg.stop_loss_dollars = None
+                locked_cfg.profit_target_dollars = None
+                locked_cfg.stop_loss_pct = locked_params.get("stop_loss_pct")
+                locked_cfg.profit_target_pct = locked_params.get("profit_target_pct")
+            if locked_params.get("trailing_stop_pct") is not None:
+                locked_cfg.trailing_stop_pct = locked_params.get("trailing_stop_pct")
+            if locked_params.get("trailing_stop_dollars") is not None:
+                locked_cfg.trailing_stop_dollars = locked_params.get("trailing_stop_dollars")
+            if locked_params.get("monthly_stop_loss_dollars") is not None:
+                locked_cfg.monthly_stop_loss_dollars = locked_params.get("monthly_stop_loss_dollars")
+            if locked_params.get("monthly_profit_target_dollars") is not None:
+                locked_cfg.monthly_profit_target_dollars = locked_params.get("monthly_profit_target_dollars")
+            if locked_params.get("max_hold_bars") is not None:
+                locked_cfg.max_hold_bars = locked_params.get("max_hold_bars")
+            if locked_params.get("max_hold_bars_in_profit") is not None:
+                locked_cfg.max_hold_bars_in_profit = locked_params.get("max_hold_bars_in_profit")
+
+            res = run_bar_close_backtest(
+                df=slice_df,
+                symbol=symbol,
+                long_entry_expr=rules.get("long_entry"),
+                short_entry_expr=rules.get("short_entry"),
+                long_exit_expr=rules.get("long_exit"),
+                short_exit_expr=rules.get("short_exit"),
+                settings=locked_cfg,
+                custom_signals=self.custom_signals,
+                is_oos=True,
+            )
+            # Filter strictly to trades entered during the unseen holdout period
+            blind_trades = [t for t in res["trades"] if pd.Timestamp(t["entry_time"]) >= start_dt]
+            from stratgen_skill.engine.backtester import TradeRecord, compute_performance_metrics
+
+            blind_metrics = compute_performance_metrics(
+                trades=[TradeRecord(**t) for t in blind_trades],
+                principal_account_size=locked_cfg.principal_account_size,
+                min_ret_dd=0.0,  # Pillar 5B graduation check: profitable on blind 6-month holdout
+                max_dd_pct_of_principal=locked_cfg.max_dd_pct_of_principal,
+                df=slice_df,
+                symbol=symbol,
+            )
+            replay_mode = "single_position_joint"
+
         profitable = blind_metrics["net_profit"] > 0 and blind_metrics["max_drawdown_pct"] <= locked_cfg.max_dd_pct_of_principal
         self.holdout_lock["consumed"] = True
 
-        return {
+        out_res = {
             "status": "success",
             "pillar": "5B_Blind_Holdout",
             "one_shot_consumed": True,
+            "replay_mode": replay_mode,
             "symbol": symbol,
             "holdout_start_date": start_dt.strftime("%Y-%m-%d"),
             "holdout_end_date": end_dt.strftime("%Y-%m-%d"),
@@ -1322,6 +1463,10 @@ class StratGenRouter:
                 else "HOLD / REJECT: Blind 6-month one-shot holdout was not profitable or exceeded max drawdown."
             ),
         }
+        if is_separate_ls:
+            out_res["locked_long_params"] = locked_long_params
+            out_res["locked_short_params"] = locked_short_params
+        return out_res
 
     # --- Full 12-Feature Portfolio Lab (StratGenV3 Desktop Parity) ---
 

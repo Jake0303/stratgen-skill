@@ -9,16 +9,17 @@ import numpy as np
 import pandas as pd
 
 from stratgen_skill import __author__, __version__
-from stratgen_skill.config import StratGenSettings
+from stratgen_skill.config import StratGenSettings, get_instrument_spec
 from stratgen_skill.engine.backtester import (
     TradeRecord,
+    _parse_session_close_hhmm,
     compute_performance_metrics,
     prepare_backtest_context,
     run_bar_close_backtest,
 )
 from stratgen_skill.engine.indicators import evaluate_rule, mirror_rule_to_short
 
-__all__ = ["run_walkforward"]
+__all__ = ["run_walkforward", "replay_single_position_long_short"]
 
 
 def _format_rule_template(expr: Optional[str], p1: Optional[Any], p2: Optional[Any]) -> Optional[str]:
@@ -385,6 +386,8 @@ def run_walkforward(
             "profit_target_dollars": fin_pt if use_currency else None,
             "trailing_stop_pct": cfg.trailing_stop_pct,
             "trailing_stop_dollars": cfg.trailing_stop_dollars,
+            "max_hold_bars": cfg.max_hold_bars,
+            "max_hold_bars_in_profit": cfg.max_hold_bars_in_profit,
             "monthly_stop_loss_dollars": fin_msl,
             "monthly_profit_target_dollars": fin_mpt,
             "p1": fin_p1,
@@ -401,4 +404,453 @@ def run_walkforward(
         "oos_metrics": stitched_metrics,
         "windows": window_summaries,
         "oos_trades": [t.to_dict() for t in all_oos_trades],
+    }
+
+
+def _date_to_ymd(date_val: Optional[Any]) -> int:
+    """Convert a date string or Timestamp into integer YYYYMMDD (0 if empty)."""
+    if not date_val:
+        return 0
+    ts = pd.Timestamp(date_val)
+    return int(ts.year * 10000 + ts.month * 100 + ts.day)
+
+
+def _resolve_wf_window_idx(
+    bar_ymd: int,
+    starts: List[int],
+    ends: List[int],
+    wf_mode: bool,
+) -> int:
+    """Exact mirror of NinjaTrader 8 `ResolveWindowIndex` (HalfOpen boundary mode)."""
+    if not starts:
+        return -1
+    if not wf_mode:
+        return len(starts) - 1
+    if bar_ymd < starts[0]:
+        return -1
+    for idx in range(len(starts)):
+        if starts[idx] <= bar_ymd < ends[idx]:
+            return idx
+    return len(starts) - 1
+
+
+def _extract_window_risk(win: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract normalized numeric risk parameters from a WFO window summary dict."""
+    risk_mode = str(win.get("risk_mode", "percent") or "percent").strip().lower()
+    use_currency = risk_mode == "currency"
+    sl_pct = float(win.get("selected_stop_loss_pct") or 0.0) if not use_currency else 0.0
+    pt_pct = float(win.get("selected_profit_target_pct") or 0.0) if not use_currency else 0.0
+    sl_usd = float(win.get("selected_stop_loss_dollars") or 0.0) if use_currency else 0.0
+    pt_usd = float(win.get("selected_profit_target_dollars") or 0.0) if use_currency else 0.0
+    tr_pct = float(win.get("selected_trailing_stop_pct") or 0.0)
+    tr_usd = float(win.get("selected_trailing_stop_dollars") or 0.0)
+    nb = int(win.get("selected_max_hold_bars") or 0)
+    nbp = int(win.get("selected_max_hold_bars_in_profit") or 0)
+    msl = float(win.get("selected_monthly_stop_loss_dollars") or 0.0)
+    mpt = float(win.get("selected_monthly_profit_target_dollars") or 0.0)
+    return {
+        "sl_pct": abs(sl_pct) if sl_pct > 0.0 else 0.0,
+        "pt_pct": abs(pt_pct) if pt_pct > 0.0 else 0.0,
+        "sl_usd": abs(sl_usd) if sl_usd > 0.0 else 0.0,
+        "pt_usd": abs(pt_usd) if pt_usd > 0.0 else 0.0,
+        "tr_pct": abs(tr_pct) if tr_pct > 0.0 else 0.0,
+        "tr_usd": abs(tr_usd) if tr_usd > 0.0 else 0.0,
+        "nb": nb if nb > 0 else 0,
+        "nbp": nbp if nbp > 0 else 0,
+        "msl": abs(msl) if msl > 0.0 else 0.0,
+        "mpt": abs(mpt) if mpt > 0.0 else 0.0,
+    }
+
+
+def replay_single_position_long_short(
+    df: pd.DataFrame,
+    symbol: str,
+    long_windows: List[Dict[str, Any]],
+    short_windows: List[Dict[str, Any]],
+    settings: Optional[StratGenSettings] = None,
+    custom_signals: Optional[Dict[str, str]] = None,
+    wf_mode: bool = True,
+    share_periodic_risk_across_sides: Optional[bool] = None,
+    min_entry_date: Optional[str] = None,
+    min_ret_dd_override: Optional[float] = None,
+    max_dd_pct_override: Optional[float] = None,
+    max_dd_dollars_override: Optional[float] = None,
+    is_oos: bool = True,
+) -> Dict[str, Any]:
+    """
+    Unified single-position bar-close replay over independent Long [L0..Ln] and Short [S0..Sn]
+    schedules with 100% NinjaTrader 8 exported C# parity:
+      - Only enters when Flat (`enableReversals = false`, Long priority if both fire on same bar)
+      - Exact bar-close exit priority:
+          WF Window End -> Session Close -> Monthly PT/SL -> SL -> PT -> Trail -> NBars -> NBarsProfit -> Signal Exit
+      - Exact `sharePeriodicRiskAcrossSides` logic matching `generate_ninjatrader8_code`
+      - Supports both full Walk-Forward OOS schedule replay (`wf_mode=True`) and locked final-window
+        Blind Holdout replay (`wf_mode=False`, `min_entry_date=holdout_start_date`).
+    """
+    cfg = deepcopy(settings or StratGenSettings())
+    spec = get_instrument_spec(symbol)
+    df_sorted = df.sort_values("Date").reset_index(drop=True)
+    ctx = prepare_backtest_context(df_sorted)
+    n = int(ctx["n"])
+    if n < 2:
+        empty_metrics = compute_performance_metrics(
+            trades=[],
+            principal_account_size=cfg.principal_account_size,
+            min_ret_dd=min_ret_dd_override if min_ret_dd_override is not None else cfg.min_ret_dd,
+            max_dd_pct_of_principal=(
+                max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
+            ),
+            max_dd_dollars=max_dd_dollars_override if max_dd_dollars_override is not None else getattr(cfg, "max_dd_dollars", None),
+            df=df_sorted,
+            symbol=spec.symbol,
+        )
+        return {"trades": [], "metrics": empty_metrics}
+
+    opens = ctx["opens"]
+    closes = ctx["closes"]
+    raw_ts = ctx["raw_ts"]
+    bar_hhmm = ctx["bar_hhmm"]
+    bar_day_keys = ctx["bar_day_keys"]
+    bar_months = ctx["bar_months"]
+    bar_weeks = ctx.get("bar_weeks", bar_months)
+    has_intraday_times = bool(ctx["has_intraday_times"])
+
+    exit_on_session_close = bool(getattr(cfg, "exit_on_session_close", False))
+    session_close_time = getattr(cfg, "session_close_time", "15:30")
+    use_session_close = bool(exit_on_session_close and has_intraday_times)
+    close_hhmm = _parse_session_close_hhmm(session_close_time)
+
+    periodic_period_str = str(getattr(cfg, "periodic_risk_period", "Monthly") or "Monthly").strip().lower()
+    if periodic_period_str == "daily":
+        bar_period_keys = bar_day_keys
+        pt_period_reason = "DailyProfitTarget_BarClose"
+        sl_period_reason = "DailyStopLoss_BarClose"
+    elif periodic_period_str == "weekly":
+        bar_period_keys = bar_weeks
+        pt_period_reason = "WeeklyProfitTarget_BarClose"
+        sl_period_reason = "WeeklyStopLoss_BarClose"
+    else:
+        bar_period_keys = bar_months
+        pt_period_reason = "MonthlyProfitTarget_BarClose"
+        sl_period_reason = "MonthlyStopLoss_BarClose"
+
+    if share_periodic_risk_across_sides is None:
+        share_periodic_risk = not bool(long_windows and short_windows)
+    else:
+        share_periodic_risk = bool(share_periodic_risk_across_sides)
+
+    slip_price_delta = cfg.slippage_ticks * spec.tick_size
+    qty = max(1, int(cfg.contracts))
+    point_val = spec.point_value
+    pv_qty = point_val * qty
+    slip_cost_const = (2.0 * slip_price_delta) * pv_qty
+    commission_const = cfg.round_trip_commission * qty
+    min_entry_ymd = _date_to_ymd(min_entry_date)
+
+    # Precompute unique indicator signal arrays once across the full DataFrame (including warmup)
+    sig_cache: Dict[str, np.ndarray] = {}
+    zeros_arr = np.zeros(n, dtype=bool)
+
+    def _get_sig(expr: Optional[str]) -> np.ndarray:
+        if not expr:
+            return zeros_arr
+        if expr not in sig_cache:
+            sig_cache[expr] = np.asarray(evaluate_rule(df_sorted, expr, custom_signals), dtype=bool)
+        return sig_cache[expr]
+
+    start_l: List[int] = []
+    end_l: List[int] = []
+    risk_l: List[Dict[str, Any]] = []
+    long_entry_sigs: List[np.ndarray] = []
+    long_exit_sigs: List[np.ndarray] = []
+    for idx, w in enumerate(long_windows):
+        start_l.append(_date_to_ymd(w.get("oos_start")))
+        end_l.append(99991231 if idx == len(long_windows) - 1 else _date_to_ymd(w.get("oos_end")))
+        risk_l.append(_extract_window_risk(w))
+        long_entry_sigs.append(_get_sig(w.get("selected_long_entry")))
+        long_exit_sigs.append(_get_sig(w.get("selected_long_exit")))
+
+    start_s: List[int] = []
+    end_s: List[int] = []
+    risk_s: List[Dict[str, Any]] = []
+    short_entry_sigs: List[np.ndarray] = []
+    short_exit_sigs: List[np.ndarray] = []
+    for idx, w in enumerate(short_windows):
+        start_s.append(_date_to_ymd(w.get("oos_start")))
+        end_s.append(99991231 if idx == len(short_windows) - 1 else _date_to_ymd(w.get("oos_end")))
+        risk_s.append(_extract_window_risk(w))
+        short_entry_sigs.append(_get_sig(w.get("selected_short_entry")))
+        short_exit_sigs.append(_get_sig(w.get("selected_short_exit")))
+
+    oos_start_l = start_l[0] if start_l else 99991231
+    oos_start_s = start_s[0] if start_s else 99991231
+
+    trades: List[TradeRecord] = []
+    pos = 0
+    entry_idx = -1
+    raw_entry_price = 0.0
+    entry_price = 0.0
+    peak_fav_price = 0.0
+    pending_entry = 0
+    pending_exit_reason = ""
+    active_long = -1
+    active_short = -1
+
+    cur_period_key = int(bar_period_keys[0])
+    period_realized_long = 0.0
+    period_realized_short = 0.0
+    period_locked_long = False
+    period_locked_short = False
+
+    def _record_close(close_bar_idx: int, raw_exit_px: float, reason: str) -> None:
+        nonlocal pos, entry_idx, period_realized_long, period_realized_short
+        exit_fill = (raw_exit_px - slip_price_delta) if pos == 1 else (raw_exit_px + slip_price_delta)
+        raw_points = (raw_exit_px - raw_entry_price) if pos == 1 else (raw_entry_price - raw_exit_px)
+        gross_pnl = raw_points * pv_qty
+        net_pnl = gross_pnl - slip_cost_const - commission_const
+        if pos == 1:
+            period_realized_long += net_pnl
+        else:
+            period_realized_short += net_pnl
+
+        if entry_idx >= 0 and int(bar_day_keys[entry_idx]) >= min_entry_ymd:
+            bh = max(1, close_bar_idx - entry_idx)
+            trades.append(
+                TradeRecord(
+                    symbol=spec.symbol,
+                    side="Long" if pos == 1 else "Short",
+                    entry_time=pd.Timestamp(raw_ts[entry_idx]).strftime("%Y-%m-%d %H:%M:%S"),
+                    exit_time=pd.Timestamp(raw_ts[close_bar_idx]).strftime("%Y-%m-%d %H:%M:%S"),
+                    entry_price=round(float(entry_price), 6),
+                    exit_price=round(float(exit_fill), 6),
+                    qty=qty,
+                    gross_pnl=round(float(gross_pnl), 2),
+                    slippage_cost=round(float(slip_cost_const), 2),
+                    commission=round(float(commission_const), 2),
+                    net_pnl=round(float(net_pnl), 2),
+                    exit_reason=reason,
+                    bars_held=bh,
+                    is_oos=is_oos,
+                )
+            )
+        pos = 0
+        entry_idx = -1
+
+    for i in range(1, n):
+        o = float(opens[i])
+        c = float(closes[i])
+        bar_ymd = int(bar_day_keys[i])
+
+        # 0. Reset monthly/periodic PnL & lockout on period rollover
+        p_key = int(bar_period_keys[i])
+        if p_key != cur_period_key:
+            cur_period_key = p_key
+            period_realized_long = 0.0
+            period_realized_short = 0.0
+            period_locked_long = False
+            period_locked_short = False
+
+        # 1. Execute orders submitted on prior bar close at current bar Open
+        if pending_exit_reason and pos != 0:
+            _record_close(i, o, pending_exit_reason)
+            pending_exit_reason = ""
+
+        if pending_entry != 0 and pos == 0:
+            if use_session_close and int(bar_hhmm[i]) >= close_hhmm:
+                pending_entry = 0
+            elif (pending_entry == 1 and period_locked_long) or (pending_entry == -1 and period_locked_short):
+                pending_entry = 0
+            else:
+                pos = pending_entry
+                entry_idx = i
+                raw_entry_price = o
+                entry_price = (o + slip_price_delta) if pos == 1 else (o - slip_price_delta)
+                peak_fav_price = entry_price
+                pending_entry = 0
+
+        # 2. Match NT8 walk-forward semantics: flatten at window boundary (HalfOpen: d >= end)
+        window_flattened = False
+        if wf_mode:
+            if pos == 1 and active_long >= 0 and bar_ymd >= end_l[active_long]:
+                if i < n - 1:
+                    pending_exit_reason = "WFWindowEnd_BarClose"
+                else:
+                    _record_close(i, c, "WFWindowEnd_BarClose")
+                window_flattened = True
+            elif pos == -1 and active_short >= 0 and bar_ymd >= end_s[active_short]:
+                if i < n - 1:
+                    pending_exit_reason = "WFWindowEnd_BarClose"
+                else:
+                    _record_close(i, c, "WFWindowEnd_BarClose")
+                window_flattened = True
+
+        active_long = _resolve_wf_window_idx(bar_ymd, start_l, end_l, wf_mode)
+        active_short = _resolve_wf_window_idx(bar_ymd, start_s, end_s, wf_mode)
+        if window_flattened:
+            continue
+
+        # 3. Resolve active Long / Short risk parameters and update realized periodic lockouts
+        rl = risk_l[active_long] if active_long >= 0 else None
+        rs = risk_s[active_short] if active_short >= 0 else None
+        mpt_l = rl["mpt"] if rl else 0.0
+        msl_l = rl["msl"] if rl else 0.0
+        mpt_s = rs["mpt"] if rs else 0.0
+        msl_s = rs["msl"] if rs else 0.0
+
+        if share_periodic_risk:
+            shared_realized = period_realized_long + period_realized_short
+            shared_mpt = mpt_l if active_long >= 0 else mpt_s
+            shared_msl = msl_l if active_long >= 0 else msl_s
+            if shared_mpt > 0.0 and shared_realized >= shared_mpt:
+                period_locked_long = True
+                period_locked_short = True
+            if shared_msl > 0.0 and shared_realized <= -shared_msl:
+                period_locked_long = True
+                period_locked_short = True
+        else:
+            if mpt_l > 0.0 and period_realized_long >= mpt_l:
+                period_locked_long = True
+            if msl_l > 0.0 and period_realized_long <= -msl_l:
+                period_locked_long = True
+            if mpt_s > 0.0 and period_realized_short >= mpt_s:
+                period_locked_short = True
+            if msl_s > 0.0 and period_realized_short <= -msl_s:
+                period_locked_short = True
+
+        # 4. Intraday session close flatten
+        at_session_close = use_session_close and (
+            int(bar_hhmm[i]) >= close_hhmm or (i < n - 1 and int(bar_day_keys[i + 1]) != bar_ymd)
+        )
+        if at_session_close:
+            if pos != 0:
+                _record_close(i, c, "SessionClose_BarClose")
+            continue
+
+        # 5. Evaluate exits strictly ON BAR CLOSE (exact NT8 priority)
+        if pos == 1:
+            if c > peak_fav_price:
+                peak_fav_price = c
+            unrealized_pct = ((c - entry_price) / entry_price) * 100.0 if entry_price > 0.0 else 0.0
+            unrealized_usd = (c - entry_price) * pv_qty
+            trail_dd_pct = ((peak_fav_price - c) / peak_fav_price) * 100.0 if peak_fav_price > 0.0 else 0.0
+            trail_dd_usd = (peak_fav_price - c) * pv_qty
+            bars_held = (i - entry_idx) + 1
+            base_realized = (period_realized_long + period_realized_short) if share_periodic_risk else period_realized_long
+            total_month_pnl = base_realized + unrealized_usd
+
+            exit_reason = ""
+            if mpt_l > 0.0 and total_month_pnl >= mpt_l:
+                period_locked_long = True
+                if share_periodic_risk:
+                    period_locked_short = True
+                exit_reason = pt_period_reason
+            elif msl_l > 0.0 and total_month_pnl <= -msl_l:
+                period_locked_long = True
+                if share_periodic_risk:
+                    period_locked_short = True
+                exit_reason = sl_period_reason
+            elif rl and rl["sl_pct"] > 0.0 and unrealized_pct <= -rl["sl_pct"]:
+                exit_reason = "StopLoss_BarClose"
+            elif rl and rl["sl_usd"] > 0.0 and unrealized_usd <= -rl["sl_usd"]:
+                exit_reason = "StopLossDollars_BarClose"
+            elif rl and rl["pt_pct"] > 0.0 and unrealized_pct >= rl["pt_pct"]:
+                exit_reason = "ProfitTarget_BarClose"
+            elif rl and rl["pt_usd"] > 0.0 and unrealized_usd >= rl["pt_usd"]:
+                exit_reason = "ProfitTargetDollars_BarClose"
+            elif rl and rl["tr_pct"] > 0.0 and trail_dd_pct >= rl["tr_pct"]:
+                exit_reason = "TrailingStop_BarClose"
+            elif rl and rl["tr_usd"] > 0.0 and trail_dd_usd >= rl["tr_usd"]:
+                exit_reason = "TrailingStopDollars_BarClose"
+            elif rl and rl["nb"] > 0 and bars_held >= rl["nb"]:
+                exit_reason = "MaxHoldBars_BarClose"
+            elif rl and rl["nbp"] > 0 and bars_held >= rl["nbp"] and unrealized_usd > 0.0:
+                exit_reason = "MaxHoldBarsProfit_BarClose"
+            elif active_long >= 0 and bool(long_exit_sigs[active_long][i]):
+                exit_reason = "SignalExit_BarClose"
+
+            if exit_reason:
+                if i < n - 1:
+                    pending_exit_reason = exit_reason
+                else:
+                    _record_close(i, c, exit_reason)
+                continue
+            if i == n - 1:
+                _record_close(i, c, "EndOfData_BarClose")
+            continue
+
+        elif pos == -1:
+            if c < peak_fav_price:
+                peak_fav_price = c
+            unrealized_pct = ((entry_price - c) / entry_price) * 100.0 if entry_price > 0.0 else 0.0
+            unrealized_usd = (entry_price - c) * pv_qty
+            trail_dd_pct = ((c - peak_fav_price) / peak_fav_price) * 100.0 if peak_fav_price > 0.0 else 0.0
+            trail_dd_usd = (c - peak_fav_price) * pv_qty
+            bars_held = (i - entry_idx) + 1
+            base_realized = (period_realized_long + period_realized_short) if share_periodic_risk else period_realized_short
+            total_month_pnl = base_realized + unrealized_usd
+
+            exit_reason = ""
+            if mpt_s > 0.0 and total_month_pnl >= mpt_s:
+                period_locked_short = True
+                if share_periodic_risk:
+                    period_locked_long = True
+                exit_reason = pt_period_reason
+            elif msl_s > 0.0 and total_month_pnl <= -msl_s:
+                period_locked_short = True
+                if share_periodic_risk:
+                    period_locked_long = True
+                exit_reason = sl_period_reason
+            elif rs and rs["sl_pct"] > 0.0 and unrealized_pct <= -rs["sl_pct"]:
+                exit_reason = "StopLoss_BarClose"
+            elif rs and rs["sl_usd"] > 0.0 and unrealized_usd <= -rs["sl_usd"]:
+                exit_reason = "StopLossDollars_BarClose"
+            elif rs and rs["pt_pct"] > 0.0 and unrealized_pct >= rs["pt_pct"]:
+                exit_reason = "ProfitTarget_BarClose"
+            elif rs and rs["pt_usd"] > 0.0 and unrealized_usd >= rs["pt_usd"]:
+                exit_reason = "ProfitTargetDollars_BarClose"
+            elif rs and rs["tr_pct"] > 0.0 and trail_dd_pct >= rs["tr_pct"]:
+                exit_reason = "TrailingStop_BarClose"
+            elif rs and rs["tr_usd"] > 0.0 and trail_dd_usd >= rs["tr_usd"]:
+                exit_reason = "TrailingStopDollars_BarClose"
+            elif rs and rs["nb"] > 0 and bars_held >= rs["nb"]:
+                exit_reason = "MaxHoldBars_BarClose"
+            elif rs and rs["nbp"] > 0 and bars_held >= rs["nbp"] and unrealized_usd > 0.0:
+                exit_reason = "MaxHoldBarsProfit_BarClose"
+            elif active_short >= 0 and bool(short_exit_sigs[active_short][i]):
+                exit_reason = "SignalExit_BarClose"
+
+            if exit_reason:
+                if i < n - 1:
+                    pending_exit_reason = exit_reason
+                else:
+                    _record_close(i, c, exit_reason)
+                continue
+            if i == n - 1:
+                _record_close(i, c, "EndOfData_BarClose")
+            continue
+
+        # 6. Flat (`pos == 0`): evaluate entries strictly ON BAR CLOSE (`enableReversals = false`)
+        if i < n - 1:
+            can_enter_long = (not wf_mode or (active_long >= 0 and bar_ymd >= oos_start_l)) and not period_locked_long
+            can_enter_short = (not wf_mode or (active_short >= 0 and bar_ymd >= oos_start_s)) and not period_locked_short
+            if can_enter_long and active_long >= 0 and bool(long_entry_sigs[active_long][i]):
+                pending_entry = 1
+            elif can_enter_short and active_short >= 0 and bool(short_entry_sigs[active_short][i]):
+                pending_entry = -1
+
+    metrics = compute_performance_metrics(
+        trades=trades,
+        principal_account_size=cfg.principal_account_size,
+        min_ret_dd=min_ret_dd_override if min_ret_dd_override is not None else cfg.min_ret_dd,
+        max_dd_pct_of_principal=(
+            max_dd_pct_override if max_dd_pct_override is not None else cfg.max_dd_pct_of_principal
+        ),
+        max_dd_dollars=max_dd_dollars_override if max_dd_dollars_override is not None else getattr(cfg, "max_dd_dollars", None),
+        df=df_sorted,
+        symbol=spec.symbol,
+    )
+    return {
+        "trades": [t.to_dict() for t in trades],
+        "metrics": metrics,
+        "share_periodic_risk_across_sides": share_periodic_risk,
     }
