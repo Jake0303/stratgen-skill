@@ -415,3 +415,96 @@ def test_nt8_wfo_trailing_stop_dollars_currency_math_and_open_final_window(tmp_p
     assert "_trS[0] = 3500.0;" in nt_bt["code"]
     assert "_endL[0] = new DateTime(9999, 12, 31);" in nt_bt["code"]
 
+
+def test_rsi_wilder_nt8_parity_and_nbars_profit_exact_bar_offset(tmp_path: Path):
+    """Regression test for v0.14.2 NT8 parity fixes:
+    1. rsi() matches exact NinjaTrader 8 @RSI.cs Wilder smoothing (SMA seed + 1/p recursion + avg_loss==0 -> 100.0).
+    2. NT8 codegen wires max_hold_bars_in_profit (_nbpL/_nbpS, LongNBarsProfit/ShortNBarsProfit, actNbpL/actNbpS),
+       tracks _entryBarIndex on the fill bar, and checks barsHeld >= actNb - 1 / barsHeld >= actNbp - 1.
+    3. QuantConnect Python codegen uses Wilder's RSI instead of simple rolling mean.
+    4. WFO uses 250-bar warmup so SMA(100) is active on day 1 of OOS windows and persists max_hold_bars_in_profit.
+    """
+    import numpy as np
+    from stratgen_skill.engine.indicators import rsi
+
+    # 1. Exact NT8 @RSI.cs parity on a V-shaped rebound and monotonic rally (avg_loss == 0 -> 100.0)
+    rally = np.linspace(100.0, 120.0, 20)
+    r_rally = rsi(rally, 5)
+    assert r_rally[-1] == 100.0, f"Expected 100.0 on pure rally, got {r_rally[-1]}"
+
+    v_prices = np.array(
+        [100.0, 98.0, 95.0, 91.0, 86.0, 82.0, 85.0, 89.0, 94.0, 99.0, 103.0, 106.0, 104.0, 108.0, 112.0],
+        dtype=np.float64,
+    )
+    period = 5
+    got = rsi(v_prices, period)
+    # Reference NinjaTrader 8 @RSI.cs loop
+    up = np.zeros_like(v_prices)
+    dn = np.zeros_like(v_prices)
+    for i in range(1, len(v_prices)):
+        diff = v_prices[i] - v_prices[i - 1]
+        up[i] = max(diff, 0.0)
+        dn[i] = max(-diff, 0.0)
+    avg_u = float(np.mean(up[:period]))
+    avg_d = float(np.mean(dn[:period]))
+    expected = np.full_like(v_prices, 50.0)
+    expected[period - 1] = 100.0 if avg_d == 0.0 else 100.0 - 100.0 / (1.0 + avg_u / avg_d)
+    for i in range(period, len(v_prices)):
+        avg_u = (avg_u * (period - 1) + up[i]) / period
+        avg_d = (avg_d * (period - 1) + dn[i]) / period
+        expected[i] = 100.0 if avg_d == 0.0 else 100.0 - 100.0 / (1.0 + avg_u / avg_d)
+    assert np.allclose(got, expected, atol=1e-12)
+
+    # 2. NT8 WFO + Backtest NBarsProfit wiring and exact fill-bar _entryBarIndex with >= actNb - 1 / actNbp - 1
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    upd = router.dispatch(
+        "update_stratgen_settings",
+        {"max_hold_bars": 20, "max_hold_bars_in_profit": 10},
+    )
+    assert upd["status"] == "success"
+
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "ES",
+            "years": 6.0,
+            "windows": 3,
+            "in_sample_ratio": 0.50,
+            "reserve_blind_holdout_months": 6,
+            "long_entry_expression": "Close > SMA(100) && RSI(10) < 40",
+            "short_entry_expression": "Close < SMA(100) && RSI(10) > 60",
+            "sl_dollars_grid": [2000, 3000],
+            "pt_dollars_grid": [3000, 4000],
+        },
+    )
+    assert wf["status"] == "success"
+    assert wf["windows"][0]["selected_max_hold_bars"] == 20
+    assert wf["windows"][0]["selected_max_hold_bars_in_profit"] == 10
+
+    nt = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt["status"] == "success"
+    cs = nt["code"]
+    assert "private int _entryBarIndex = -1;" in cs
+    assert "if (Position.MarketPosition == MarketPosition.Flat)" in cs
+    assert "else if (_entryBarIndex < 0)" in cs
+    assert "LongNBars = 20;" in cs
+    assert "LongNBarsProfit = 10;" in cs
+    assert "ShortNBars = 20;" in cs
+    assert "ShortNBarsProfit = 10;" in cs
+    assert "_nbL[0] = 20; _nbpL[0] = 10;" in cs
+    assert "_nbS[0] = 20; _nbpS[0] = 10;" in cs
+    assert "NBars:20 NBarsProfit:10" in cs
+    assert "int actNbpL = useLiveOverride ? LongNBarsProfit : (_activeLong >= 0 ? _nbpL[_activeLong] : 0);" in cs
+    assert "int actNbpS = useLiveOverride ? ShortNBarsProfit : (_activeShort >= 0 ? _nbpS[_activeShort] : 0);" in cs
+    assert 'if (actNbL > 0 && barsHeld >= actNbL - 1) { ExitLong("NBars_BarClose", "SG_Long"); return; }' in cs
+    assert 'if (actNbpL > 0 && curPnl > 0 && barsHeld >= actNbpL - 1) { ExitLong("NBarsProfit_BarClose", "SG_Long"); return; }' in cs
+    assert 'if (actNbS > 0 && barsHeld >= actNbS - 1) { ExitShort("NBars_BarClose", "SG_Short"); return; }' in cs
+    assert 'if (actNbpS > 0 && curPnl > 0 && barsHeld >= actNbpS - 1) { ExitShort("NBarsProfit_BarClose", "SG_Short"); return; }' in cs
+
+    # 3. QuantConnect Python exporter uses Wilder's recursive RSI (not simple np.mean)
+    qc = router.dispatch("generate_python_code", {"mode": "walkforward"})
+    assert qc["status"] == "success"
+    assert "avg_u = (avg_u * pm1 + up[idx_r]) * inv_p" in qc["code"]
+    ast.parse(qc["code"])
+
+

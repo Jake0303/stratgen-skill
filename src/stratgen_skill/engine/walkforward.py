@@ -197,11 +197,11 @@ def run_walkforward(
     )
 
     for w, (is_start, oos_start, oos_end) in enumerate(window_bounds):
-        is_warmup_start = max(0, is_start - 60)
+        is_warmup_start = max(0, is_start - 250)
         is_slice = wfo_df.iloc[is_warmup_start:oos_start].reset_index(drop=True)
         is_min_entry_idx = is_start - is_warmup_start
         is_start_dt = pd.Timestamp(wfo_df["Date"].iloc[is_start])
-        warmup_start = max(0, oos_start - 60)
+        warmup_start = max(0, oos_start - 250)
         oos_slice_with_warmup = wfo_df.iloc[warmup_start:oos_end].reset_index(drop=True)
         oos_start_dt = pd.Timestamp(wfo_df["Date"].iloc[oos_start])
 
@@ -333,6 +333,8 @@ def run_walkforward(
                 "selected_profit_target_dollars": (sel_pt or 0.0) if use_currency else 0.0,
                 "selected_trailing_stop_pct": float(cfg.trailing_stop_pct or 0.0),
                 "selected_trailing_stop_dollars": float(cfg.trailing_stop_dollars or 0.0),
+                "selected_max_hold_bars": int(cfg.max_hold_bars or 0),
+                "selected_max_hold_bars_in_profit": int(cfg.max_hold_bars_in_profit or 0),
                 "selected_monthly_stop_loss_dollars": float(sel_msl) if sel_msl is not None else 0.0,
                 "selected_monthly_profit_target_dollars": float(sel_mpt) if sel_mpt is not None else 0.0,
                 "selected_p1": sel_p1,

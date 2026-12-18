@@ -663,6 +663,7 @@ def generate_ninjatrader8_code(
     trail_pct = float(settings.trailing_stop_pct or 0.0)
     trail_usd = float(settings.trailing_stop_dollars or 0.0)
     nbars = int(settings.max_hold_bars or 0)
+    nbars_profit = int(settings.max_hold_bars_in_profit or 0)
     slip = float(settings.slippage_ticks)
     is_wf = mode.lower() == "walkforward" or bool(wfo_windows or wfo_windows_long or wfo_windows_short)
     share_periodic_risk = not bool(wfo_windows_long and wfo_windows_short)
@@ -723,6 +724,14 @@ def generate_ninjatrader8_code(
         val = w.get("selected_trailing_stop_pct")
         return float(val) if val is not None else trail_pct
 
+    def _win_nb(w: Dict[str, Any]) -> int:
+        val = w.get("selected_max_hold_bars")
+        return int(val) if val is not None else nbars
+
+    def _win_nbp(w: Dict[str, Any]) -> int:
+        val = w.get("selected_max_hold_bars_in_profit")
+        return int(val) if val is not None else nbars_profit
+
     # Header comment block matching StratGenV3 Desktop format
     wf_comment_lines = [
         f"/* Strategy Name : {cls}",
@@ -738,13 +747,15 @@ def generate_ninjatrader8_code(
             w_pt, w_sl = _win_pt_sl(w)
             w_mpt, w_msl = _win_mpt_msl(w)
             w_tr = _win_tr(w)
+            w_nb = _win_nb(w)
+            w_nbp = _win_nbp(w)
             w_l_ent = w.get("selected_long_entry") or long_entry_raw
             w_l_ext = w.get("selected_long_exit") or long_exit_raw
             wf_comment_lines.append(
                 f"*  [L{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
                 f"entry: {w_l_ent}  exit: {w_l_ext}  "
                 f"PT:{w_pt:g} SL:{w_sl:g} TR:{w_tr:g} "
-                f"NBars:{nbars} NBarsProfit:0 MPT:{w_mpt:g} MSL:{w_msl:g}"
+                f"NBars:{w_nb} NBarsProfit:{w_nbp} MPT:{w_mpt:g} MSL:{w_msl:g}"
             )
         if side_tag in ("S", "LS"):
             wf_comment_lines.append("* Walk-Forward Windows (Short):")
@@ -752,13 +763,15 @@ def generate_ninjatrader8_code(
                 w_pt, w_sl = _win_pt_sl(w)
                 w_mpt, w_msl = _win_mpt_msl(w)
                 w_tr = _win_tr(w)
+                w_nb = _win_nb(w)
+                w_nbp = _win_nbp(w)
                 w_s_ent = w.get("selected_short_entry") or short_entry_raw
                 w_s_ext = w.get("selected_short_exit") or short_exit_raw
                 wf_comment_lines.append(
                     f"*  [S{idx}] ISStart: {w['is_start']}  ISEnd/OOSStart: {w['oos_start']}  OOSEnd: {w['oos_end']}  "
                     f"entry: {w_s_ent}  exit: {w_s_ext}  "
                     f"PT:{w_pt:g} SL:{w_sl:g} TR:{w_tr:g} "
-                    f"NBars:{nbars} NBarsProfit:0 MPT:{w_mpt:g} MSL:{w_msl:g}"
+                    f"NBars:{w_nb} NBarsProfit:{w_nbp} MPT:{w_mpt:g} MSL:{w_msl:g}"
                 )
         wf_comment_lines.append("*/")
     header_comments = "\n".join(wf_comment_lines)
@@ -777,10 +790,12 @@ def generate_ninjatrader8_code(
                 w_pt, w_sl = _win_pt_sl(w)
                 w_mpt, w_msl = _win_mpt_msl(w)
                 w_tr = _win_tr(w)
+                w_nb = _win_nb(w)
+                w_nbp = _win_nbp(w)
                 cfg_lines.extend(
                     [
                         f"        _warmupStartL[{idx}] = {is_s}; _startL[{idx}] = {oos_s}; _endL[{idx}] = {oos_e};",
-                        f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {w_tr}; _nbL[{idx}] = {nbars}; _nbpL[{idx}] = 0; _mptL[{idx}] = {w_mpt}; _mslL[{idx}] = {w_msl};",
+                        f"        _ptL[{idx}] = {w_pt}; _slL[{idx}] = {w_sl}; _trL[{idx}] = {w_tr}; _nbL[{idx}] = {w_nb}; _nbpL[{idx}] = {w_nbp}; _mptL[{idx}] = {w_mpt}; _mslL[{idx}] = {w_msl};",
                     ]
                 )
                 w_l_ent_cs = nt.transpile(w.get("selected_long_entry") or rules.get("long_entry"))
@@ -791,10 +806,14 @@ def generate_ninjatrader8_code(
             final_pt_l, final_sl_l = _win_pt_sl(wins_l[-1])
             final_mpt_l, final_msl_l = _win_mpt_msl(wins_l[-1])
             final_tr_l = _win_tr(wins_l[-1])
+            final_nb_l = _win_nb(wins_l[-1])
+            final_nbp_l = _win_nbp(wins_l[-1])
         else:
             final_pt_l, final_sl_l = (pt_usd if use_currency else pt_pct), (sl_usd if use_currency else sl_pct)
             final_mpt_l, final_msl_l = mpt_usd, msl_usd
             final_tr_l = base_trail
+            final_nb_l = nbars
+            final_nbp_l = nbars_profit
             long_switch_cases.append(f"        case 0: longEntrySignal = {long_entry_cs}; longExitSignal = {long_exit_cs}; break;")
 
         if wins_s:
@@ -806,10 +825,12 @@ def generate_ninjatrader8_code(
                 w_pt, w_sl = _win_pt_sl(w)
                 w_mpt, w_msl = _win_mpt_msl(w)
                 w_tr = _win_tr(w)
+                w_nb = _win_nb(w)
+                w_nbp = _win_nbp(w)
                 cfg_lines.extend(
                     [
                         f"        _warmupStartS[{idx}] = {is_s}; _startS[{idx}] = {oos_s}; _endS[{idx}] = {oos_e};",
-                        f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {w_tr}; _nbS[{idx}] = {nbars}; _nbpS[{idx}] = 0; _mptS[{idx}] = {w_mpt}; _mslS[{idx}] = {w_msl};",
+                        f"        _ptS[{idx}] = {w_pt}; _slS[{idx}] = {w_sl}; _trS[{idx}] = {w_tr}; _nbS[{idx}] = {w_nb}; _nbpS[{idx}] = {w_nbp}; _mptS[{idx}] = {w_mpt}; _mslS[{idx}] = {w_msl};",
                     ]
                 )
                 w_s_ent_cs = nt.transpile(w.get("selected_short_entry") or rules.get("short_entry"))
@@ -820,10 +841,14 @@ def generate_ninjatrader8_code(
             final_pt_s, final_sl_s = _win_pt_sl(wins_s[-1])
             final_mpt_s, final_msl_s = _win_mpt_msl(wins_s[-1])
             final_tr_s = _win_tr(wins_s[-1])
+            final_nb_s = _win_nb(wins_s[-1])
+            final_nbp_s = _win_nbp(wins_s[-1])
         else:
             final_pt_s, final_sl_s = final_pt_l, final_sl_l
             final_mpt_s, final_msl_s = final_mpt_l, final_msl_l
             final_tr_s = final_tr_l
+            final_nb_s = final_nb_l
+            final_nbp_s = final_nbp_l
             short_switch_cases.append(f"        case 0: shortEntrySignal = {short_entry_cs}; shortExitSignal = {short_exit_cs}; break;")
     else:
         base_pt = pt_usd if use_currency else pt_pct
@@ -831,9 +856,9 @@ def generate_ninjatrader8_code(
         cfg_lines.extend(
             [
                 "        _warmupStartL[0] = new DateTime(2010, 1, 1); _startL[0] = new DateTime(2010, 1, 1); _endL[0] = new DateTime(9999, 12, 31);",
-                f"        _ptL[0] = {base_pt}; _slL[0] = {base_sl}; _trL[0] = {base_trail}; _nbL[0] = {nbars}; _nbpL[0] = 0; _mptL[0] = {mpt_usd}; _mslL[0] = {msl_usd};",
+                f"        _ptL[0] = {base_pt}; _slL[0] = {base_sl}; _trL[0] = {base_trail}; _nbL[0] = {nbars}; _nbpL[0] = {nbars_profit}; _mptL[0] = {mpt_usd}; _mslL[0] = {msl_usd};",
                 "        _warmupStartS[0] = new DateTime(2010, 1, 1); _startS[0] = new DateTime(2010, 1, 1); _endS[0] = new DateTime(9999, 12, 31);",
-                f"        _ptS[0] = {base_pt}; _slS[0] = {base_sl}; _trS[0] = {base_trail}; _nbS[0] = {nbars}; _nbpS[0] = 0; _mptS[0] = {mpt_usd}; _mslS[0] = {msl_usd};",
+                f"        _ptS[0] = {base_pt}; _slS[0] = {base_sl}; _trS[0] = {base_trail}; _nbS[0] = {nbars}; _nbpS[0] = {nbars_profit}; _mptS[0] = {mpt_usd}; _mslS[0] = {msl_usd};",
             ]
         )
         long_switch_cases.append(
@@ -847,6 +872,8 @@ def generate_ninjatrader8_code(
         final_mpt_l = final_mpt_s = mpt_usd
         final_msl_l = final_msl_s = msl_usd
         final_tr_l = final_tr_s = base_trail
+        final_nb_l = final_nb_s = nbars
+        final_nbp_l = final_nbp_s = nbars_profit
 
     wf_config_block = "\n".join(cfg_lines)
     long_switch_block = "\n".join(long_switch_cases)
@@ -1104,7 +1131,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     private double _periodRealizedShort;
     private double _lastCumProfit;
     private double _peakFavPrice;
-    private int _entryBarIndex;
+    private int _entryBarIndex = -1;
     private DateTime _oosStartDateL = DateTime.MinValue;
     private DateTime _oosStartDateS = DateTime.MinValue;
     private const double startingEquity = {settings.principal_account_size};
@@ -1192,15 +1219,15 @@ namespace NinjaTrader.NinjaScript.Strategies
         LongProfitTarget = {final_pt_l};
         LongStopLoss = {final_sl_l};
         LongTrailStop = {final_tr_l};
-        LongNBars = {nbars};
-        LongNBarsProfit = 0;
+        LongNBars = {final_nb_l};
+        LongNBarsProfit = {final_nbp_l};
         LongMonthProfitTarget = {final_mpt_l};
         LongMonthStopLoss = {final_msl_l};
         ShortProfitTarget = {final_pt_s};
         ShortStopLoss = {final_sl_s};
         ShortTrailStop = {final_tr_s};
-        ShortNBars = {nbars};
-        ShortNBarsProfit = 0;
+        ShortNBars = {final_nb_s};
+        ShortNBarsProfit = {final_nbp_s};
         ShortMonthProfitTarget = {final_mpt_s};
         ShortMonthStopLoss = {final_msl_s};
         _periodLockedLong = false;
@@ -1345,6 +1372,12 @@ namespace NinjaTrader.NinjaScript.Strategies
     {{
 {parity_onbar_call}      if (CurrentBar < BarsRequiredToTrade) return;
 
+      // Track entry bar index on the actual fill bar (exact StratGenV3 / NT8 OnBarClose parity)
+      if (Position.MarketPosition == MarketPosition.Flat)
+        _entryBarIndex = -1;
+      else if (_entryBarIndex < 0)
+        _entryBarIndex = CurrentBar;
+
       // Monthly PnL tracking & lockout reset
       int monthKey = Time[0].Year * 100 + Time[0].Month;
       if (monthKey != lastMonthKey)
@@ -1390,6 +1423,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       double actSlL = useLiveOverride ? LongStopLoss : (_activeLong >= 0 ? _slL[_activeLong] : 0.0);
       double actTrL = useLiveOverride ? LongTrailStop : (_activeLong >= 0 ? _trL[_activeLong] : 0.0);
       int actNbL = useLiveOverride ? LongNBars : (_activeLong >= 0 ? _nbL[_activeLong] : 0);
+      int actNbpL = useLiveOverride ? LongNBarsProfit : (_activeLong >= 0 ? _nbpL[_activeLong] : 0);
       double actMptL = !useLiveOverride && _activeLong >= 0 && _mptL[_activeLong] > 0 ? _mptL[_activeLong] : LongMonthProfitTarget;
       double actMslL = !useLiveOverride && _activeLong >= 0 && _mslL[_activeLong] > 0 ? _mslL[_activeLong] : LongMonthStopLoss;
 
@@ -1397,6 +1431,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       double actSlS = useLiveOverride ? ShortStopLoss : (_activeShort >= 0 ? _slS[_activeShort] : 0.0);
       double actTrS = useLiveOverride ? ShortTrailStop : (_activeShort >= 0 ? _trS[_activeShort] : 0.0);
       int actNbS = useLiveOverride ? ShortNBars : (_activeShort >= 0 ? _nbS[_activeShort] : 0);
+      int actNbpS = useLiveOverride ? ShortNBarsProfit : (_activeShort >= 0 ? _nbpS[_activeShort] : 0);
       double actMptS = !useLiveOverride && _activeShort >= 0 && _mptS[_activeShort] > 0 ? _mptS[_activeShort] : ShortMonthProfitTarget;
       double actMslS = !useLiveOverride && _activeShort >= 0 && _mslS[_activeShort] > 0 ? _mslS[_activeShort] : ShortMonthStopLoss;
 
@@ -1448,13 +1483,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         double trailDd = useCurrency
           ? (_peakFavPrice > 0 ? (_peakFavPrice - Close[0]) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity) : 0.0)
           : (_peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0);
-        int barsHeld = CurrentBar - _entryBarIndex;
+        int barsHeld = _entryBarIndex >= 0 ? (CurrentBar - _entryBarIndex) : 0;
         if (actMptL > 0 && totalMonthPnlL >= actMptL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlyPT_BarClose", "SG_Long"); return; }}
         if (actMslL > 0 && totalMonthPnlL <= -actMslL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlySL_BarClose", "SG_Long"); return; }}
         if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose", "SG_Long"); return; }}
         if (actPtL > 0 && (useCurrency ? curPnl >= actPtL : pct >= actPtL)) {{ ExitLong("PT_BarClose", "SG_Long"); return; }}
         if (actTrL > 0 && trailDd >= actTrL) {{ ExitLong("Trail_BarClose", "SG_Long"); return; }}
-        if (actNbL > 0 && barsHeld >= actNbL) {{ ExitLong("NBars_BarClose", "SG_Long"); return; }}
+        if (actNbL > 0 && barsHeld >= actNbL - 1) {{ ExitLong("NBars_BarClose", "SG_Long"); return; }}
+        if (actNbpL > 0 && curPnl > 0 && barsHeld >= actNbpL - 1) {{ ExitLong("NBarsProfit_BarClose", "SG_Long"); return; }}
         if (longExitSignal) {{ ExitLong("SignalExit_BarClose", "SG_Long"); return; }}
         return;
       }}
@@ -1467,13 +1503,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         double trailDd = useCurrency
           ? (_peakFavPrice > 0 ? (Close[0] - _peakFavPrice) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity) : 0.0)
           : (_peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0);
-        int barsHeld = CurrentBar - _entryBarIndex;
+        int barsHeld = _entryBarIndex >= 0 ? (CurrentBar - _entryBarIndex) : 0;
         if (actMptS > 0 && totalMonthPnlS >= actMptS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlyPT_BarClose", "SG_Short"); return; }}
         if (actMslS > 0 && totalMonthPnlS <= -actMslS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlySL_BarClose", "SG_Short"); return; }}
         if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose", "SG_Short"); return; }}
         if (actPtS > 0 && (useCurrency ? curPnl >= actPtS : pct >= actPtS)) {{ ExitShort("PT_BarClose", "SG_Short"); return; }}
         if (actTrS > 0 && trailDd >= actTrS) {{ ExitShort("Trail_BarClose", "SG_Short"); return; }}
-        if (actNbS > 0 && barsHeld >= actNbS) {{ ExitShort("NBars_BarClose", "SG_Short"); return; }}
+        if (actNbS > 0 && barsHeld >= actNbS - 1) {{ ExitShort("NBars_BarClose", "SG_Short"); return; }}
+        if (actNbpS > 0 && curPnl > 0 && barsHeld >= actNbpS - 1) {{ ExitShort("NBarsProfit_BarClose", "SG_Short"); return; }}
         if (shortExitSignal) {{ ExitShort("SignalExit_BarClose", "SG_Short"); return; }}
         return;
       }}
@@ -1486,13 +1523,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (canEnterLong && longEntrySignal)
         {{
           _peakFavPrice = Close[0];
-          _entryBarIndex = CurrentBar;
           EnterLong(fixedPositionSize, "SG_Long");
         }}
         else if (canEnterShort && shortEntrySignal)
         {{
           _peakFavPrice = Close[0];
-          _entryBarIndex = CurrentBar;
           EnterShort(fixedPositionSize, "SG_Short");
         }}
       }}
@@ -1665,10 +1700,24 @@ class {cls}(QCAlgorithm):
         if kind == "DONCHIAN_LOW":
             return float(np.min(l[-p - 1:-1]))
         if kind == "RSI":
-            d = np.diff(c[-p - 1:])
-            gain = np.mean(np.clip(d, 0, None))
-            loss = np.mean(np.clip(-d, 0, None))
-            return 100.0 if loss == 0 else float(100.0 - 100.0 / (1.0 + gain / loss))
+            n_c = len(c)
+            if n_c <= p:
+                return 50.0
+            d = np.diff(c)
+            up = np.zeros(n_c, dtype=float)
+            dn = np.zeros(n_c, dtype=float)
+            up[1:] = np.where(d > 0.0, d, 0.0)
+            dn[1:] = np.where(d < 0.0, -d, 0.0)
+            avg_u = float(np.mean(up[:p]))
+            avg_d = float(np.mean(dn[:p]))
+            pm1 = float(p - 1)
+            inv_p = 1.0 / float(p)
+            for idx_r in range(p, n_c):
+                avg_u = (avg_u * pm1 + up[idx_r]) * inv_p
+                avg_d = (avg_d * pm1 + dn[idx_r]) * inv_p
+            if avg_d == 0.0:
+                return 100.0 if avg_u > 0.0 else 50.0
+            return float(100.0 - 100.0 / (1.0 + avg_u / avg_d))
         if kind == "MOM":
             return float(c[-1] - c[-1 - p])
         if kind == "ROC":

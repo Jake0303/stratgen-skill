@@ -256,16 +256,39 @@ def zlema(series: np.ndarray, period: int) -> np.ndarray:
 
 
 def rsi(series: np.ndarray, period: int = 14) -> np.ndarray:
-    """Compute Wilder's Relative Strength Index (0-100 scale)."""
+    """Compute Wilder's Relative Strength Index (0-100 scale, exact NinjaTrader 8 RSI(period, 1) parity)."""
     p = max(2, int(period))
-    delta = pd.Series(series).diff()
-    gain = delta.clip(lower=0.0)
-    loss = (-delta).clip(lower=0.0)
-    avg_gain = gain.ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean()
-    avg_loss = loss.ewm(alpha=1.0 / p, adjust=False, min_periods=p).mean()
-    rs = avg_gain / avg_loss.replace(0.0, np.nan)
-    out = 100.0 - (100.0 / (1.0 + rs))
-    return out.fillna(50.0).to_numpy(dtype=np.float64)
+    arr = np.asarray(series, dtype=np.float64)
+    n = len(arr)
+    out = np.full(n, 50.0, dtype=np.float64)
+    if n <= p:
+        return out
+
+    up = np.zeros(n, dtype=np.float64)
+    down = np.zeros(n, dtype=np.float64)
+    diffs = np.diff(arr)
+    up[1:] = np.where(diffs > 0.0, diffs, 0.0)
+    down[1:] = np.where(diffs < 0.0, -diffs, 0.0)
+
+    # Exact NinjaTrader 8 @RSI.cs seeding: SMA of first `p` up/down values at bar `p - 1`,
+    # followed by Wilder's recursive smoothing (alpha = 1 / p).
+    avg_up = float(np.mean(up[:p]))
+    avg_down = float(np.mean(down[:p]))
+    if avg_down == 0.0:
+        out[p - 1] = 100.0 if avg_up > 0.0 else 50.0
+    else:
+        out[p - 1] = 100.0 - (100.0 / (1.0 + avg_up / avg_down))
+
+    pm1 = float(p - 1)
+    inv_p = 1.0 / float(p)
+    for i in range(p, n):
+        avg_up = (avg_up * pm1 + up[i]) * inv_p
+        avg_down = (avg_down * pm1 + down[i]) * inv_p
+        if avg_down == 0.0:
+            out[i] = 100.0 if avg_up > 0.0 else 50.0
+        else:
+            out[i] = 100.0 - (100.0 / (1.0 + avg_up / avg_down))
+    return out
 
 
 def macd(series: np.ndarray, fast: int = 12, slow: int = 26, signal: int = 9) -> np.ndarray:
