@@ -1,0 +1,64 @@
+/boost Build a Long & Short intraday walk-forward trading strategy using the stratgen-skill
+
+## 1. Configuration
+- **Strategy Name:** "C:\Users\Jacob\Documents\NinjaTrader 8\bin\Custom\Strategies\NQTR2.cs"
+- **Namespace:** `NinjaTrader.NinjaScript.Strategies`
+- **Data File:** "C:\Users\Jacob\Desktop\NQ1.csv"
+- **Bar Type:** 1-minute bars only (do NOT resample)
+- **Session Flat Time:** exit on session close at 3pm EST.
+- **NT8 Reference Format:** "C:\Users\Jacob\Desktop\walkforwardcodereference.txt"
+
+### 3-Way Date Windows (Edit Here Only)
+- **IS Discovery Start (`IS_START`):** `2013-01-01`
+- **IS Discovery End (`IS_END`):** `2015-12-31`
+- **OOS Walk-Forward Start (`OOS_START`):** `2016-01-01`
+- **Final Blind Holdout (`RESERVE_HOLDOUT_MONTHS`):** `6` months (strictly excluded from WFO via `reserve_blind_holdout_months = 6`; sets `OOS_END = data_end - 6 months`)
+- **Walk-Forward Cadence:** Yearly rolling OOS (`365` days OOS, trained strictly on prior `365` days IS; start WFO so Window 1 trains strictly inside `IS_START..IS_END` and Window 1 OOS begins on `OOS_START` with `0` IS/OOS overlap)
+
+## 2. Strategy Rules
+- **Direction Requirement:** **Long + Short (L + S) ONLY** (do NOT test Long-Only or Short-Only candidates). Test **both symmetric/mirrored L + S signals and asymmetric L + S signals** (including both `Joint` and `Separate L+S` walk-forward modes).
+- **Long Entry:** Trend Following, max 3 conditions atr, momentum, volume. Range/test `p1` and/or `p2` per walk-forward window.
+- **Short Entry:** Trend Following, max 3 simple conditions atr, momentum, volume. Range/test `p1` and/or `p2` per walk-forward window.
+- **Exits:** Daily Stop Loss `$1,000` to `$3,000` and an exit after n bars 40 through 400. Range/test exits per walk-forward window.
+- **Execution:**
+  - Position size: 1 contract
+  - Slippage: 2 ticks per side (verify exact instrument `tick_size` & `point_value` before discovery)
+  - Commissions: Included ($4 RT)
+  - Exit on bar close (`Calculate.OnBarClose`)
+  - Parity: Generate verbatim NinjaTrader 8 C# code matching StratGen backtest results in `namespace NinjaTrader.NinjaScript.Strategies`
+
+## 3. Strict Zero-Peeking, One-Way Gate & Anti-Overfitting Protocol
+1. **Double Vault Lock:** Lock BOTH `OOS_START–OOS_END` AND the final `RESERVE_HOLDOUT_MONTHS` blind holdout during all rule discovery, feature selection, and grid design.
+2. **Deep IS-Only Discovery & Full 200-Candidate Frozen Pre-Registration Manifest:**
+   - Perform ALL discovery strictly on `IS_START–IS_END` using `stratgen-skill` (`discover_strategies` across all major signal families — Moving Averages, Bands/Channels, Oscillators, Mean Reversion/Volatility, Regression/Forecast, Price Action — plus `run_backtest` side-balance and parameter-plateau verification).
+   - Before running **any** OOS walk-forward, output and save a **Frozen Pre-Registration Manifest** containing **all `MAX_OOS_TRIALS = 200`** unique L + S candidates (do NOT stop short with a smaller manifest), ordered `#1` to `#200` strictly by IS robustness (IS Ret/DD, positive IS contribution on both Long and Short sides, parameter plateau stability, IS trade frequency `>= 20` trades, and low degrees of freedom).
+   - Ensure the 200 pre-registered candidates systematically span:
+     - **Symmetric/mirrored L + S** (`~100` candidates) AND **asymmetric L + S** (`~100` candidates, e.g., Trend/Breakout Long + Breakdown Short, Pullback Long + Momentum/Volatility Breakdown Short)
+     - Both **`Separate L+S`** (`run_separate_long_short_walkforward`) and **`Joint`** (`run_walkforward_analysis`) walk-forward modes
+     - **Trail Stop `$2,500` to `$5,000`** tiers (`$2,500`, `$3,000`, `$3,500`, `$4,000`, `$4,500`, `$5,000`) combined with **Profit Target `$5,000` to `$7,000`** grids (`[5000, 6000, 7000]` and finer `[5000, 5500, 6000, 6500, 7000]`), with `disable_regular_sl = true` and no indicator exit
+   - Each manifest entry (`#1` through `#200`) MUST freeze: exact Long rule, exact Short rule, exact `p1_grid`/`p2_grid`, exact Trail Stop & PT grid (and optional monthly SL/PT), and WFO mode (`Joint` or `Separate L+S`).
+3. **One-Way Gate (No Feedback Snooping):**
+   - The moment OOS Trial `#1` runs, **IS discovery is permanently closed**.
+   - You are **STRICTLY FORBIDDEN** from: (a) running more IS scans after seeing any OOS result, (b) creating new rule variants or expanding grids after seeing OOS results, (c) mixing a Long leg from one OOS trial with a Short leg from another, or (d) re-ordering the manifest.
+   - Execute the frozen manifest strictly in order `#1 → #2 → ... → #200`. Stop at the **first** candidate that passes all OOS WFO + Monte Carlo criteria.
+   - If all `200` pre-registered candidates fail, **STOP and report NO PASSING STRATEGY** (do not exceed `MAX_OOS_TRIALS = 200`).
+4. **One-Shot Sealed Blind Holdout (`RESERVE_HOLDOUT_MONTHS`):**
+   - Run `run_blind_holdout_backtest` **EXACTLY ONCE** on the single winning strategy using its final locked WFO parameters (zero re-optimization).
+   - If the blind holdout fails, **STOP and report the failure honestly**—never go back to pick another candidate.
+5. **Mandatory Audit & Proof of Work:**
+   - Report IS discovery metrics, the full 200-candidate Frozen Pre-Registration Manifest, every OOS trial (`1..N` out of `200`), full OOS WFO metrics + 1,000-sim OOS Monte Carlo, the 1-shot Blind Holdout result, and a causality audit proving `0` IS/OOS date overlaps and `0` post-OOS manifest modifications.
+
+## 4. Success Criteria
+### A. OOS Walk-Forward (`OOS_START–OOS_END`) & Monte Carlo
+- **Net Profit:** > $50,000
+- **Return to Drawdown:** > 2.0 (and 1,000-sim OOS Monte Carlo Median Ret/DD > 2.0)
+- **Max Drawdown:** < $25,000
+- **Sample Size & Concentration:** >= 80 OOS trades (or >= 8 trades/year) and no single trade > 35% of total Net Profit
+- **Side Contribution:** Both Long and Short sides must contribute positively
+
+### B. 1-Shot Final Blind Holdout (Last `RESERVE_HOLDOUT_MONTHS`)
+- **Net Profit:** > $0 (positive expectancy on untouched data)
+- **Max Drawdown:** < $25,000
+
+### C. Verification
+- Verbatim StratGen NinjaTrader 8 C# strategy in `namespace NinjaTrader.NinjaScript.Strategies` compiled with 0 errors against NT8 assemblies
