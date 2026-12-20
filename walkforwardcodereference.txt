@@ -1,0 +1,2393 @@
+#region Using declarations
+using System;
+using System.Collections.Generic;
+using NinjaTrader.NinjaScript;
+using NinjaTrader.NinjaScript.Strategies;
+using NinjaTrader.Data;
+using NinjaTrader.Cbi;
+using NinjaTrader.NinjaScript.Indicators;
+#endregion
+
+/* Strategy Name : A4IntradayGCMR
+* Data : GC1 (1-minute RTH bars, flat by 15:30 EST)
+* Side : Both (WalkForward windows - Independent Long & Short Combined)
+* Date Created : 12/01/2026
+* Pre-2016 Discovery: 2008-01-14 to 2015-12-31 (OOS Vault 2016-today locked)
+* Strict OOS Walk-Forward (2016-2026, 11 yearly windows):
+*   Combined Net Profit : $65,078.00 (Long: +$39,870.00 / Short: +$25,208.00)
+*   Combined Max DD     : $18,122.00
+*   Combined Return/DD  : 3.59
+*   Total Trades        : 1,204 (Long: 710 / Short: 494)
+*/
+/* Walk-Forward Windows (Long):
+* Boundary Mode : HalfOpen
+*  [L0] (Initial IS) Start: 2014-01-01  End: 2016-01-01  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:2000 SL:1500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L1] ISStart: 2014-01-01  ISEnd/OOSStart: 2016-01-01  OOSEnd: 2016-12-31  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:2000 SL:1500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L2] ISStart: 2015-01-01  ISEnd/OOSStart: 2016-12-31  OOSEnd: 2017-12-31  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L3] ISStart: 2016-01-01  ISEnd/OOSStart: 2017-12-31  OOSEnd: 2018-12-31  entry: Hurst(150) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose2 < VWAPUpperStdDev1  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L4] ISStart: 2016-12-31  ISEnd/OOSStart: 2018-12-31  OOSEnd: 2019-12-31  entry: Hurst(50) >= 0.3 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:1000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L5] ISStart: 2017-12-31  ISEnd/OOSStart: 2019-12-31  OOSEnd: 2020-12-30  entry: Hurst(150) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose3 < VWAPUpperStdDev1  exit: false  PT:500 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L6] ISStart: 2018-12-31  ISEnd/OOSStart: 2020-12-30  OOSEnd: 2021-12-30  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose3 < VWAPUpperStdDev1  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L7] ISStart: 2019-12-31  ISEnd/OOSStart: 2021-12-30  OOSEnd: 2022-12-30  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose3 < VWAPUpperStdDev1  exit: false  PT:1500 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L8] ISStart: 2020-12-30  ISEnd/OOSStart: 2022-12-30  OOSEnd: 2023-12-30  entry: Hurst(150) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose2 < VWAPUpperStdDev1  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L9] ISStart: 2021-12-30  ISEnd/OOSStart: 2023-12-30  OOSEnd: 2024-12-29  entry: Hurst(150) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose3 < VWAPUpperStdDev1  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L10] ISStart: 2022-12-30  ISEnd/OOSStart: 2024-12-29  OOSEnd: 2025-12-29  entry: Hurst(100) >= 0.5 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:2000 SL:2000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [L11] ISStart: 2023-12-30  ISEnd/OOSStart: 2025-12-29  OOSEnd: 9999-12-31  entry: Hurst(50) >= 0.7 && Close > VWAPUpperStdDev1 && PrevClose1 < VWAPUpperStdDev1  exit: false  PT:1500 SL:2000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+* Walk-Forward Windows (Short):
+* Boundary Mode : HalfOpen
+*  [S0] (Initial IS) Start: 2014-01-01  End: 2016-01-01  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1000 SL:1500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S1] ISStart: 2014-01-01  ISEnd/OOSStart: 2016-01-01  OOSEnd: 2016-12-31  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1000 SL:1500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S2] ISStart: 2015-01-01  ISEnd/OOSStart: 2016-12-31  OOSEnd: 2017-12-31  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S3] ISStart: 2016-01-01  ISEnd/OOSStart: 2017-12-31  OOSEnd: 2018-12-31  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1000 SL:1000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S4] ISStart: 2016-12-31  ISEnd/OOSStart: 2018-12-31  OOSEnd: 2019-12-31  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1500 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S5] ISStart: 2017-12-31  ISEnd/OOSStart: 2019-12-31  OOSEnd: 2020-12-30  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1000 SL:1000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S6] ISStart: 2018-12-31  ISEnd/OOSStart: 2020-12-30  OOSEnd: 2021-12-30  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:2000 SL:1000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S7] ISStart: 2019-12-31  ISEnd/OOSStart: 2021-12-30  OOSEnd: 2022-12-30  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S8] ISStart: 2020-12-30  ISEnd/OOSStart: 2022-12-30  OOSEnd: 2023-12-30  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:2000 SL:500 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S9] ISStart: 2021-12-30  ISEnd/OOSStart: 2023-12-30  OOSEnd: 2024-12-29  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:1500 SL:2000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S10] ISStart: 2022-12-30  ISEnd/OOSStart: 2024-12-29  OOSEnd: 2025-12-29  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:2000 SL:2000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*  [S11] ISStart: 2023-12-30  ISEnd/OOSStart: 2025-12-29  OOSEnd: 9999-12-31  entry: Close < BollingerBandLow(30, 2.5) && PrevClose1 > BollingerBandLow(30, 2.5) && Open <= OHLC  exit: false  PT:2000 SL:2000 TR:0 NBars:0 NBarsProfit:0 MPT:0 MSL:0
+*/
+
+namespace NinjaTrader.NinjaScript.Strategies
+{
+  public class A4IntradayGCMR : Strategy
+  {
+    private int _activeLong = -1, _activeShort = -1;
+    private DateTime[] _warmupStartL, _startL, _endL, _warmupStartS, _startS, _endS;
+    private double[] _ptL, _slL, _trL, _mptL, _mslL;
+    private int[] _nbL, _nbpL;
+    private double[] _ptS, _slS, _trS, _mptS, _mslS;
+    private int[] _nbS, _nbpS;
+    private TimeSpan _sessionCloseTime;
+    private const string wfBoundaryMode = "HalfOpen";
+    private const bool wfBoundaryHalfOpen = true;
+    private const bool usePerc = false;
+    private const bool useCurrency = true;
+    private const bool exitOnSessionClose = true;
+    private const bool enableReversals = false;
+    private bool _prevOkLong = false, _prevOkShort = false;
+    private bool monthLocked;
+    private int lastMonthKey;
+    private double _periodStartCumProfit;
+    private int entryCount;
+    private DateTime _oosStartDateL = DateTime.MinValue;
+    private DateTime _oosStartDateS = DateTime.MinValue;
+    private DateTime _lastEntryDate = DateTime.MinValue;
+    private DateTime _lastExitDate = DateTime.MinValue;
+    private const string positionSizingMode = "Fixed Size";
+    private const string positionEntryMode = "Single Entry";
+    private const string pyramidingExitMode = "Exit All";
+    private const int maxPyramidEntries = 3;
+    private const double fixedPositionSize = 1;
+    private const double fixedDollarRisk = 1000.0;
+    private const double percentEquityRisk = 1.0;
+    private const double fixedNotional = 10000.0;
+    private const double startingEquity = 100000;
+    public double monthProfitTarget { get; set; }
+    public double monthStopLoss { get; set; }
+    public bool useMonthPerc { get; set; }
+    public bool useMonthCurrency { get; set; }
+    public bool useMonthStopPerc { get; set; }
+    public bool useMonthStopCurrency { get; set; }
+
+    // Configure strategy defaults, dual-side windows, and risk settings.
+    protected override void OnStateChange()
+    {
+      if (State == State.SetDefaults)
+      {
+        Name = "A4IntradayGCMR";
+        Calculate = Calculate.OnBarClose;
+        IsUnmanaged = false;
+        EntriesPerDirection = 1;
+        IncludeCommission = true;
+        IncludeTradeHistoryInBacktest = true;
+        DaysToLoad = 4700;
+        BarsRequiredToTrade = 150;
+        IsExitOnSessionCloseStrategy = exitOnSessionClose;
+        MaximumBarsLookBack = MaximumBarsLookBack.Infinite;
+        Slippage = 2.0;
+        monthProfitTarget = 0;
+        monthStopLoss = 0;
+        useMonthPerc = false;
+        useMonthCurrency = true;
+        useMonthStopPerc = false;
+        useMonthStopCurrency = true;
+        monthLocked = false;
+        lastMonthKey = 0;
+        _periodStartCumProfit = 0.0;
+        entryCount = 0;
+        _lastEntryDate = DateTime.MinValue;
+        _lastExitDate = DateTime.MinValue;
+      }
+      else if (State == State.Configure)
+      {
+        IsExitOnSessionCloseStrategy = exitOnSessionClose;
+        // Materialize the exported long and short walk-forward windows for runtime lookup.
+        _warmupStartL = new DateTime[12];
+        _startL = new DateTime[12];
+        _endL   = new DateTime[12];
+        _ptL    = new double[12];
+        _slL    = new double[12];
+        _trL    = new double[12];
+        _nbL    = new int[12];
+        _nbpL   = new int[12];
+        _mptL   = new double[12];
+        _mslL   = new double[12];
+        _warmupStartS = new DateTime[12];
+        _startS = new DateTime[12];
+        _endS   = new DateTime[12];
+        _ptS    = new double[12];
+        _slS    = new double[12];
+        _trS    = new double[12];
+        _nbS    = new int[12];
+        _nbpS   = new int[12];
+        _mptS   = new double[12];
+        _mslS   = new double[12];
+        _sessionCloseTime = new TimeSpan(15, 30, 0);
+        _oosStartDateL = new DateTime(2016, 1, 1);
+        _oosStartDateS = new DateTime(2016, 1, 1);
+        _warmupStartL[0] = new DateTime(2014, 1, 1);
+        _startL[0] = new DateTime(2014, 1, 1);
+        _endL[0]   = new DateTime(2016, 1, 1);
+        _ptL[0]    = 2000;
+        _slL[0]    = 1500;
+        _trL[0]    = 0;
+        _nbL[0]    = 0;
+        _nbpL[0]   = 0;
+        _mptL[0]   = 0;
+        _mslL[0]   = 0;
+        _warmupStartL[1] = new DateTime(2014, 1, 1);
+        _startL[1] = new DateTime(2016, 1, 1);
+        _endL[1]   = new DateTime(2016, 12, 31);
+        _ptL[1]    = 2000;
+        _slL[1]    = 1500;
+        _trL[1]    = 0;
+        _nbL[1]    = 0;
+        _nbpL[1]   = 0;
+        _mptL[1]   = 0;
+        _mslL[1]   = 0;
+        _warmupStartL[2] = new DateTime(2015, 1, 1);
+        _startL[2] = new DateTime(2016, 12, 31);
+        _endL[2]   = new DateTime(2017, 12, 31);
+        _ptL[2]    = 2000;
+        _slL[2]    = 500;
+        _trL[2]    = 0;
+        _nbL[2]    = 0;
+        _nbpL[2]   = 0;
+        _mptL[2]   = 0;
+        _mslL[2]   = 0;
+        _warmupStartL[3] = new DateTime(2016, 1, 1);
+        _startL[3] = new DateTime(2017, 12, 31);
+        _endL[3]   = new DateTime(2018, 12, 31);
+        _ptL[3]    = 2000;
+        _slL[3]    = 500;
+        _trL[3]    = 0;
+        _nbL[3]    = 0;
+        _nbpL[3]   = 0;
+        _mptL[3]   = 0;
+        _mslL[3]   = 0;
+        _warmupStartL[4] = new DateTime(2016, 12, 31);
+        _startL[4] = new DateTime(2018, 12, 31);
+        _endL[4]   = new DateTime(2019, 12, 31);
+        _ptL[4]    = 1000;
+        _slL[4]    = 500;
+        _trL[4]    = 0;
+        _nbL[4]    = 0;
+        _nbpL[4]   = 0;
+        _mptL[4]   = 0;
+        _mslL[4]   = 0;
+        _warmupStartL[5] = new DateTime(2017, 12, 31);
+        _startL[5] = new DateTime(2019, 12, 31);
+        _endL[5]   = new DateTime(2020, 12, 30);
+        _ptL[5]    = 500;
+        _slL[5]    = 500;
+        _trL[5]    = 0;
+        _nbL[5]    = 0;
+        _nbpL[5]   = 0;
+        _mptL[5]   = 0;
+        _mslL[5]   = 0;
+        _warmupStartL[6] = new DateTime(2018, 12, 31);
+        _startL[6] = new DateTime(2020, 12, 30);
+        _endL[6]   = new DateTime(2021, 12, 30);
+        _ptL[6]    = 2000;
+        _slL[6]    = 500;
+        _trL[6]    = 0;
+        _nbL[6]    = 0;
+        _nbpL[6]   = 0;
+        _mptL[6]   = 0;
+        _mslL[6]   = 0;
+        _warmupStartL[7] = new DateTime(2019, 12, 31);
+        _startL[7] = new DateTime(2021, 12, 30);
+        _endL[7]   = new DateTime(2022, 12, 30);
+        _ptL[7]    = 1500;
+        _slL[7]    = 500;
+        _trL[7]    = 0;
+        _nbL[7]    = 0;
+        _nbpL[7]   = 0;
+        _mptL[7]   = 0;
+        _mslL[7]   = 0;
+        _warmupStartL[8] = new DateTime(2020, 12, 30);
+        _startL[8] = new DateTime(2022, 12, 30);
+        _endL[8]   = new DateTime(2023, 12, 30);
+        _ptL[8]    = 2000;
+        _slL[8]    = 500;
+        _trL[8]    = 0;
+        _nbL[8]    = 0;
+        _nbpL[8]   = 0;
+        _mptL[8]   = 0;
+        _mslL[8]   = 0;
+        _warmupStartL[9] = new DateTime(2021, 12, 30);
+        _startL[9] = new DateTime(2023, 12, 30);
+        _endL[9]   = new DateTime(2024, 12, 29);
+        _ptL[9]    = 2000;
+        _slL[9]    = 500;
+        _trL[9]    = 0;
+        _nbL[9]    = 0;
+        _nbpL[9]   = 0;
+        _mptL[9]   = 0;
+        _mslL[9]   = 0;
+        _warmupStartL[10] = new DateTime(2022, 12, 30);
+        _startL[10] = new DateTime(2024, 12, 29);
+        _endL[10]   = new DateTime(2025, 12, 29);
+        _ptL[10]    = 2000;
+        _slL[10]    = 2000;
+        _trL[10]    = 0;
+        _nbL[10]    = 0;
+        _nbpL[10]   = 0;
+        _mptL[10]   = 0;
+        _mslL[10]   = 0;
+        _warmupStartL[11] = new DateTime(2023, 12, 30);
+        _startL[11] = new DateTime(2025, 12, 29);
+        _endL[11]   = new DateTime(9999, 12, 31);
+        _ptL[11]    = 1500;
+        _slL[11]    = 2000;
+        _trL[11]    = 0;
+        _nbL[11]    = 0;
+        _nbpL[11]   = 0;
+        _mptL[11]   = 0;
+        _mslL[11]   = 0;
+        _warmupStartS[0] = new DateTime(2014, 1, 1);
+        _startS[0] = new DateTime(2014, 1, 1);
+        _endS[0]   = new DateTime(2016, 1, 1);
+        _ptS[0]    = 1000;
+        _slS[0]    = 1500;
+        _trS[0]    = 0;
+        _nbS[0]    = 0;
+        _nbpS[0]   = 0;
+        _mptS[0]   = 0;
+        _mslS[0]   = 0;
+        _warmupStartS[1] = new DateTime(2014, 1, 1);
+        _startS[1] = new DateTime(2016, 1, 1);
+        _endS[1]   = new DateTime(2016, 12, 31);
+        _ptS[1]    = 1000;
+        _slS[1]    = 1500;
+        _trS[1]    = 0;
+        _nbS[1]    = 0;
+        _nbpS[1]   = 0;
+        _mptS[1]   = 0;
+        _mslS[1]   = 0;
+        _warmupStartS[2] = new DateTime(2015, 1, 1);
+        _startS[2] = new DateTime(2016, 12, 31);
+        _endS[2]   = new DateTime(2017, 12, 31);
+        _ptS[2]    = 1000;
+        _slS[2]    = 500;
+        _trS[2]    = 0;
+        _nbS[2]    = 0;
+        _nbpS[2]   = 0;
+        _mptS[2]   = 0;
+        _mslS[2]   = 0;
+        _warmupStartS[3] = new DateTime(2016, 1, 1);
+        _startS[3] = new DateTime(2017, 12, 31);
+        _endS[3]   = new DateTime(2018, 12, 31);
+        _ptS[3]    = 1000;
+        _slS[3]    = 1000;
+        _trS[3]    = 0;
+        _nbS[3]    = 0;
+        _nbpS[3]   = 0;
+        _mptS[3]   = 0;
+        _mslS[3]   = 0;
+        _warmupStartS[4] = new DateTime(2016, 12, 31);
+        _startS[4] = new DateTime(2018, 12, 31);
+        _endS[4]   = new DateTime(2019, 12, 31);
+        _ptS[4]    = 1500;
+        _slS[4]    = 500;
+        _trS[4]    = 0;
+        _nbS[4]    = 0;
+        _nbpS[4]   = 0;
+        _mptS[4]   = 0;
+        _mslS[4]   = 0;
+        _warmupStartS[5] = new DateTime(2017, 12, 31);
+        _startS[5] = new DateTime(2019, 12, 31);
+        _endS[5]   = new DateTime(2020, 12, 30);
+        _ptS[5]    = 1000;
+        _slS[5]    = 1000;
+        _trS[5]    = 0;
+        _nbS[5]    = 0;
+        _nbpS[5]   = 0;
+        _mptS[5]   = 0;
+        _mslS[5]   = 0;
+        _warmupStartS[6] = new DateTime(2018, 12, 31);
+        _startS[6] = new DateTime(2020, 12, 30);
+        _endS[6]   = new DateTime(2021, 12, 30);
+        _ptS[6]    = 2000;
+        _slS[6]    = 1000;
+        _trS[6]    = 0;
+        _nbS[6]    = 0;
+        _nbpS[6]   = 0;
+        _mptS[6]   = 0;
+        _mslS[6]   = 0;
+        _warmupStartS[7] = new DateTime(2019, 12, 31);
+        _startS[7] = new DateTime(2021, 12, 30);
+        _endS[7]   = new DateTime(2022, 12, 30);
+        _ptS[7]    = 2000;
+        _slS[7]    = 500;
+        _trS[7]    = 0;
+        _nbS[7]    = 0;
+        _nbpS[7]   = 0;
+        _mptS[7]   = 0;
+        _mslS[7]   = 0;
+        _warmupStartS[8] = new DateTime(2020, 12, 30);
+        _startS[8] = new DateTime(2022, 12, 30);
+        _endS[8]   = new DateTime(2023, 12, 30);
+        _ptS[8]    = 2000;
+        _slS[8]    = 500;
+        _trS[8]    = 0;
+        _nbS[8]    = 0;
+        _nbpS[8]   = 0;
+        _mptS[8]   = 0;
+        _mslS[8]   = 0;
+        _warmupStartS[9] = new DateTime(2021, 12, 30);
+        _startS[9] = new DateTime(2023, 12, 30);
+        _endS[9]   = new DateTime(2024, 12, 29);
+        _ptS[9]    = 1500;
+        _slS[9]    = 2000;
+        _trS[9]    = 0;
+        _nbS[9]    = 0;
+        _nbpS[9]   = 0;
+        _mptS[9]   = 0;
+        _mslS[9]   = 0;
+        _warmupStartS[10] = new DateTime(2022, 12, 30);
+        _startS[10] = new DateTime(2024, 12, 29);
+        _endS[10]   = new DateTime(2025, 12, 29);
+        _ptS[10]    = 2000;
+        _slS[10]    = 2000;
+        _trS[10]    = 0;
+        _nbS[10]    = 0;
+        _nbpS[10]   = 0;
+        _mptS[10]   = 0;
+        _mslS[10]   = 0;
+        _warmupStartS[11] = new DateTime(2023, 12, 30);
+        _startS[11] = new DateTime(2025, 12, 29);
+        _endS[11]   = new DateTime(9999, 12, 31);
+        _ptS[11]    = 2000;
+        _slS[11]    = 2000;
+        _trS[11]    = 0;
+        _nbS[11]    = 0;
+        _nbpS[11]   = 0;
+        _mptS[11]   = 0;
+        _mslS[11]   = 0;
+      }
+      else if (State == State.DataLoaded)
+      {
+        try { COT(4); } catch { }
+      }
+      else if (State == State.Terminated)
+      {
+      }
+    }
+
+    private bool LongEntry_0() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_0()  => false;
+    private bool LongEntry_1() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_1()  => false;
+    private bool LongEntry_2() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_2()  => false;
+    private bool LongEntry_3() => Hurst(150)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[2] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[2];
+    private bool LongExit_3()  => false;
+    private bool LongEntry_4() => Hurst(50)[0] >= 0.3 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_4()  => false;
+    private bool LongEntry_5() => Hurst(150)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[3] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[3];
+    private bool LongExit_5()  => false;
+    private bool LongEntry_6() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[3] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[3];
+    private bool LongExit_6()  => false;
+    private bool LongEntry_7() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[3] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[3];
+    private bool LongExit_7()  => false;
+    private bool LongEntry_8() => Hurst(150)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[2] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[2];
+    private bool LongExit_8()  => false;
+    private bool LongEntry_9() => Hurst(150)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[3] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[3];
+    private bool LongExit_9()  => false;
+    private bool LongEntry_10() => Hurst(100)[0] >= 0.5 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_10()  => false;
+    private bool LongEntry_11() => Hurst(50)[0] >= 0.7 && Close[0] > OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[0] && Close[1] < OrderFlowVWAP(VWAPResolution.Standard, Bars.TradingHours, VWAPStandardDeviations.Three, 1, 2, 3).StdDev1Upper[1];
+    private bool LongExit_11()  => false;
+
+    private bool ShortEntry_0() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_0()  => false;
+    private bool ShortEntry_1() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_1()  => false;
+    private bool ShortEntry_2() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_2()  => false;
+    private bool ShortEntry_3() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_3()  => false;
+    private bool ShortEntry_4() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_4()  => false;
+    private bool ShortEntry_5() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_5()  => false;
+    private bool ShortEntry_6() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_6()  => false;
+    private bool ShortEntry_7() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_7()  => false;
+    private bool ShortEntry_8() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_8()  => false;
+    private bool ShortEntry_9() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_9()  => false;
+    private bool ShortEntry_10() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_10()  => false;
+    private bool ShortEntry_11() => Close[0] < Bollinger(2.5, 30).Lower[0] && Close[1] > Bollinger(2.5, 30).Lower[1] && Open[0] <= OHLC()[0];
+    private bool ShortExit_11()  => false;
+
+    // Re-evaluate the active long/short walk-forward windows and process entries/exits on each bar.
+    protected override void OnBarUpdate()
+    {
+      if (CurrentBar < BarsRequiredToTrade) return;
+      if (Position.MarketPosition == MarketPosition.Flat) { entryCount = 0; _entryLots.Clear(); entryBarIndex = -1; _trailArmed = false; _bestFavPrice = 0.0; } else if (entryBarIndex == -1) { entryBarIndex = CurrentBar; }
+      int mk = Time[0].Year * 10000 + Time[0].Month * 100 + Time[0].Day;
+      if (mk != lastMonthKey) { monthLocked = false; lastMonthKey = mk; _periodStartCumProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit; }
+      var d = Time[0].Date;
+      // Match StratGen walk-forward semantics by flattening at each window boundary.
+      bool windowFlattened = false;
+      if (Position.MarketPosition == MarketPosition.Long && _activeLong >= 0 && (wfBoundaryHalfOpen ? d >= _endL[_activeLong] : d > _endL[_activeLong]))
+      {
+        _lastExitDate = Time[0].Date;
+        ExitLong("WF Window End", "Long");
+        entryCount = 0;
+        _entryLots.Clear();
+        entryBarIndex = -1;
+        windowFlattened = true;
+      }
+      if (Position.MarketPosition == MarketPosition.Short && _activeShort >= 0 && (wfBoundaryHalfOpen ? d >= _endS[_activeShort] : d > _endS[_activeShort]))
+      {
+        _lastExitDate = Time[0].Date;
+        ExitShort("WF Window End", "Short");
+        entryCount = 0;
+        _entryLots.Clear();
+        entryBarIndex = -1;
+        windowFlattened = true;
+      }
+      if (_activeLong < 0 || d < _startL[_activeLong] || (wfBoundaryHalfOpen ? d >= _endL[_activeLong] : d > _endL[_activeLong]))
+      {
+        _activeLong = -1;
+        for (int i = 0; i < _startL.Length; i++) if (d >= _startL[i] && (wfBoundaryHalfOpen ? d < _endL[i] : d <= _endL[i])) { _activeLong = i; break; }
+      }
+      if (_activeShort < 0 || d < _startS[_activeShort] || (wfBoundaryHalfOpen ? d >= _endS[_activeShort] : d > _endS[_activeShort]))
+      {
+        _activeShort = -1;
+        for (int i = 0; i < _startS.Length; i++) if (d >= _startS[i] && (wfBoundaryHalfOpen ? d < _endS[i] : d <= _endS[i])) { _activeShort = i; break; }
+      }
+      if (windowFlattened) return;
+
+      double periodRealizedPnL = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - _periodStartCumProfit;
+      if (!monthLocked)
+      {
+        double mptLimit = _activeLong >= 0 ? _mptL[_activeLong] : (_activeShort >= 0 ? _mptS[_activeShort] : 0.0);
+        double mslLimit = _activeLong >= 0 ? _mslL[_activeLong] : (_activeShort >= 0 ? _mslS[_activeShort] : 0.0);
+        if (mptLimit > 0 && useMonthCurrency && periodRealizedPnL >= mptLimit) monthLocked = true;
+        if (mslLimit > 0 && useMonthStopCurrency && periodRealizedPnL <= -mslLimit) monthLocked = true;
+      }
+
+      if (!monthLocked && Position.MarketPosition != MarketPosition.Flat)
+      {
+        double entry = Position.AveragePrice;
+        double px = Close[0];
+        double qty = Math.Max(1, Math.Abs(Position.Quantity));
+        bool isLongPos = Position.MarketPosition == MarketPosition.Long;
+        int ai = isLongPos ? _activeLong : _activeShort;
+        if (ai >= 0)
+        {
+          double mpt = _activeLong >= 0 ? _mptL[_activeLong] : _mptS[ai];
+          double msl = _activeLong >= 0 ? _mslL[_activeLong] : _mslS[ai];
+          monthProfitTarget = mpt;
+          monthStopLoss = msl;
+          double move = isLongPos ? (px - entry) : (entry - px);
+          if (monthProfitTarget > 0)
+          {
+            bool hit = useMonthPerc ? move >= (entry * (monthProfitTarget / 100.0))
+              : (useMonthCurrency ? (SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - _periodStartCumProfit) + Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, px) >= monthProfitTarget : (move / TickSize) >= monthProfitTarget);
+            if (hit) { _lastExitDate = Time[0].Date; if (isLongPos) ExitLong("Daily PT", "Long"); else ExitShort("Daily PT", "Short"); monthLocked = true; entryCount = 0; _entryLots.Clear(); entryBarIndex = -1; return; }
+          }
+          if (!monthLocked && monthStopLoss > 0)
+          {
+            bool hitSL = useMonthStopPerc ? (-move) >= (entry * (monthStopLoss / 100.0))
+              : (useMonthStopCurrency ? (SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit - _periodStartCumProfit) + Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, px) <= -monthStopLoss : ((-move) / TickSize) >= monthStopLoss);
+            if (hitSL) { _lastExitDate = Time[0].Date; if (isLongPos) ExitLong("Daily SL", "Long"); else ExitShort("Daily SL", "Short"); monthLocked = true; entryCount = 0; _entryLots.Clear(); entryBarIndex = -1; return; }
+          }
+        }
+      }
+
+      // Block same-bar re-entry immediately after an indicator exit.
+      bool notJustExited = BarsSinceExitExecution(0, "Indicator Exit", 0) != 0;
+
+      bool canEnterLong = Time[0].Date >= _oosStartDateL && notJustExited;
+      bool canEnterShort = Time[0].Date >= _oosStartDateS && notJustExited;
+      bool pyramidingEnabled = string.Equals(positionEntryMode, "Pyramiding", StringComparison.OrdinalIgnoreCase);
+      bool sessionCloseGate = BarsPeriod.BarsPeriodType == BarsPeriodType.Day || !exitOnSessionClose || (Time[0].TimeOfDay >= new TimeSpan(9, 30, 0) && Time[0].TimeOfDay < _sessionCloseTime);
+      bool allowLongEntry = Position.MarketPosition != MarketPosition.Long || pyramidingEnabled;
+      bool allowShortEntry = Position.MarketPosition != MarketPosition.Short || pyramidingEnabled;
+      // Evaluate translated entry logic only after the active windows and risk gates are established.
+      bool okLong = false, okShort = false;
+      if (!monthLocked)
+      {
+        switch (_activeLong)
+        {
+          case 0: okLong = LongEntry_0(); break;
+          case 1: okLong = LongEntry_1(); break;
+          case 2: okLong = LongEntry_2(); break;
+          case 3: okLong = LongEntry_3(); break;
+          case 4: okLong = LongEntry_4(); break;
+          case 5: okLong = LongEntry_5(); break;
+          case 6: okLong = LongEntry_6(); break;
+          case 7: okLong = LongEntry_7(); break;
+          case 8: okLong = LongEntry_8(); break;
+          case 9: okLong = LongEntry_9(); break;
+          case 10: okLong = LongEntry_10(); break;
+          case 11: okLong = LongEntry_11(); break;
+        }
+        switch (_activeShort)
+        {
+          case 0: okShort = ShortEntry_0(); break;
+          case 1: okShort = ShortEntry_1(); break;
+          case 2: okShort = ShortEntry_2(); break;
+          case 3: okShort = ShortEntry_3(); break;
+          case 4: okShort = ShortEntry_4(); break;
+          case 5: okShort = ShortEntry_5(); break;
+          case 6: okShort = ShortEntry_6(); break;
+          case 7: okShort = ShortEntry_7(); break;
+          case 8: okShort = ShortEntry_8(); break;
+          case 9: okShort = ShortEntry_9(); break;
+          case 10: okShort = ShortEntry_10(); break;
+          case 11: okShort = ShortEntry_11(); break;
+        }
+      }
+
+      if (enableReversals && !monthLocked && sessionCloseGate)
+      {
+        if (canEnterShort && Position.MarketPosition == MarketPosition.Long && okShort && !_prevOkShort && !okLong)
+        {
+          ExitLong("Reversal to Short", "Long");
+          entryCount = 0;
+          _entryLots.Clear();
+          if (_activeShort >= 0)
+          {
+            if (_trS[_activeShort] > 0)
+            {
+              if (usePerc) SetTrailStop(CalculationMode.Percent, _trS[_activeShort] / 100.0);
+              else if (!useCurrency) SetTrailStop(CalculationMode.Ticks, _trS[_activeShort]);
+            }
+          }
+          int reverseShortQty = ResolveEntryQuantity(_slS[Math.Max(0, _activeShort)]);
+          EnterShort(reverseShortQty, "Short");
+          TrackEntryLayer(reverseShortQty);
+          return;
+        }
+        if (canEnterLong && Position.MarketPosition == MarketPosition.Short && okLong && !_prevOkLong && !okShort)
+        {
+          ExitShort("Reversal to Long", "Short");
+          entryCount = 0;
+          _entryLots.Clear();
+          if (_activeLong >= 0)
+          {
+            if (_trL[_activeLong] > 0)
+            {
+              if (usePerc) SetTrailStop(CalculationMode.Percent, _trL[_activeLong] / 100.0);
+              else if (!useCurrency) SetTrailStop(CalculationMode.Ticks, _trL[_activeLong]);
+            }
+          }
+          int reverseLongQty = ResolveEntryQuantity(_slL[Math.Max(0, _activeLong)]);
+          EnterLong(reverseLongQty, "Long");
+          TrackEntryLayer(reverseLongQty);
+          return;
+        }
+      }
+
+      if (!monthLocked && sessionCloseGate)
+      {
+        bool allowFreshLongEntry = Position.MarketPosition == MarketPosition.Flat || (pyramidingEnabled && Position.MarketPosition == MarketPosition.Long);
+        bool allowFreshShortEntry = Position.MarketPosition == MarketPosition.Flat || (pyramidingEnabled && Position.MarketPosition == MarketPosition.Short);
+        if (canEnterLong && okLong && allowLongEntry && allowFreshLongEntry)
+        {
+          if (_activeLong >= 0)
+          {
+            if (_trL[_activeLong] > 0)
+            {
+              if (usePerc) SetTrailStop(CalculationMode.Percent, _trL[_activeLong] / 100.0);
+              else if (!useCurrency) SetTrailStop(CalculationMode.Ticks, _trL[_activeLong]);
+            }
+          }
+          int longQty = ResolveEntryQuantity(_slL[Math.Max(0, _activeLong)]);
+          _lastEntryDate = Time[0].Date;
+          EnterLong(longQty, "Long");
+          TrackEntryLayer(longQty);
+          return;
+        }
+        if (canEnterShort && okShort && allowShortEntry && allowFreshShortEntry)
+        {
+          if (_activeShort >= 0)
+          {
+            if (_trS[_activeShort] > 0)
+            {
+              if (usePerc) SetTrailStop(CalculationMode.Percent, _trS[_activeShort] / 100.0);
+              else if (!useCurrency) SetTrailStop(CalculationMode.Ticks, _trS[_activeShort]);
+            }
+          }
+          int shortQty = ResolveEntryQuantity(_slS[Math.Max(0, _activeShort)]);
+          _lastEntryDate = Time[0].Date;
+          EnterShort(shortQty, "Short");
+          TrackEntryLayer(shortQty);
+          return;
+        }
+      }
+
+      if (Position.MarketPosition == MarketPosition.Long && _activeLong >= 0)
+      {
+        double qty = Math.Max(1, Math.Abs(Position.Quantity));
+        double upl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double pointValue = Instrument.MasterInstrument.PointValue;
+        if (_ptL[_activeLong] > 0)
+        {
+          double ptCurrency = usePerc ? Position.AveragePrice * (_ptL[_activeLong] / 100.0) * pointValue * qty : (useCurrency ? _ptL[_activeLong] * qty : _ptL[_activeLong] * TickSize * pointValue * qty);
+          if (ptCurrency > 0 && upl >= ptCurrency) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitLong("Profit Target (bar close)")) return; ExitLong("Profit Target (bar close)", "Long"); return; }
+        }
+        if (_slL[_activeLong] > 0)
+        {
+          double slCurrency = usePerc ? Position.AveragePrice * (_slL[_activeLong] / 100.0) * pointValue * qty : (useCurrency ? _slL[_activeLong] * qty : _slL[_activeLong] * TickSize * pointValue * qty);
+          if (slCurrency > 0 && upl <= -slCurrency) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitLong("Stop (bar close)")) return; ExitLong("Stop (bar close)", "Long"); return; }
+        }
+        if (_trL[_activeLong] > 0)
+        {
+          if (!_trailArmed || _bestFavPrice <= 0.0) { _bestFavPrice = Position.AveragePrice; _trailArmed = true; }
+          if (Close[0] > _bestFavPrice) _bestFavPrice = Close[0];
+          double trMove = usePerc ? Position.AveragePrice * (_trL[_activeLong] / 100.0) : (useCurrency ? (_trL[_activeLong] / pointValue) : (_trL[_activeLong] * TickSize));
+          if (trMove > 0 && Close[0] <= _bestFavPrice - trMove) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitLong("Trail Stop")) return; ExitLong("Trail Stop", "Long"); return; }
+        }
+        bool doExitLong = false;
+        switch (_activeLong)
+        {
+          case 0: doExitLong = LongExit_0(); break;
+          case 1: doExitLong = LongExit_1(); break;
+          case 2: doExitLong = LongExit_2(); break;
+          case 3: doExitLong = LongExit_3(); break;
+          case 4: doExitLong = LongExit_4(); break;
+          case 5: doExitLong = LongExit_5(); break;
+          case 6: doExitLong = LongExit_6(); break;
+          case 7: doExitLong = LongExit_7(); break;
+          case 8: doExitLong = LongExit_8(); break;
+          case 9: doExitLong = LongExit_9(); break;
+          case 10: doExitLong = LongExit_10(); break;
+          case 11: doExitLong = LongExit_11(); break;
+        }
+        if (doExitLong)
+        {
+          _lastExitDate = Time[0].Date;
+          if (TrySubmitPyramidingExitLong("Indicator Exit 1")) return;
+          ExitLong("Indicator Exit", "Long");
+          return;
+        }
+        if (_nbL[_activeLong] > 0 && (entryBarIndex >= 0 ? (CurrentBar - entryBarIndex) : 0) >= _nbL[_activeLong]) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitLong("N Bars")) return; ExitLong("N Bars", "Long"); return; }
+        if (_nbpL[_activeLong] > 0 && Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]) > 0 && (entryBarIndex >= 0 ? (CurrentBar - entryBarIndex) : 0) >= _nbpL[_activeLong] - 1) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitLong("N Bars Profit")) return; ExitLong("N Bars Profit", "Long"); return; }
+        if (BarsPeriod.BarsPeriodType != BarsPeriodType.Day && exitOnSessionClose && (Time[0].TimeOfDay >= _sessionCloseTime || (_lastEntryDate != DateTime.MinValue && Time[0].Date != _lastEntryDate))) { _lastExitDate = Time[0].Date; ExitLong("Session Close", "Long"); }
+      }
+
+      if (Position.MarketPosition == MarketPosition.Short && _activeShort >= 0)
+      {
+        double qty = Math.Max(1, Math.Abs(Position.Quantity));
+        double upl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double pointValue = Instrument.MasterInstrument.PointValue;
+        if (_ptS[_activeShort] > 0)
+        {
+          double ptCurrency = usePerc ? Position.AveragePrice * (_ptS[_activeShort] / 100.0) * pointValue * qty : (useCurrency ? _ptS[_activeShort] * qty : _ptS[_activeShort] * TickSize * pointValue * qty);
+          if (ptCurrency > 0 && upl >= ptCurrency) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitShort("Profit Target (bar close)")) return; ExitShort("Profit Target (bar close)", "Short"); return; }
+        }
+        if (_slS[_activeShort] > 0)
+        {
+          double slCurrency = usePerc ? Position.AveragePrice * (_slS[_activeShort] / 100.0) * pointValue * qty : (useCurrency ? _slS[_activeShort] * qty : _slS[_activeShort] * TickSize * pointValue * qty);
+          if (slCurrency > 0 && upl <= -slCurrency) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitShort("Stop (bar close)")) return; ExitShort("Stop (bar close)", "Short"); return; }
+        }
+        if (_trS[_activeShort] > 0)
+        {
+          if (!_trailArmed || _bestFavPrice <= 0.0) { _bestFavPrice = Position.AveragePrice; _trailArmed = true; }
+          if (Close[0] < _bestFavPrice) _bestFavPrice = Close[0];
+          double trMove = usePerc ? Position.AveragePrice * (_trS[_activeShort] / 100.0) : (useCurrency ? (_trS[_activeShort] / pointValue) : (_trS[_activeShort] * TickSize));
+          if (trMove > 0 && Close[0] >= _bestFavPrice + trMove) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitShort("Trail Stop")) return; ExitShort("Trail Stop", "Short"); return; }
+        }
+        bool doExitShort = false;
+        switch (_activeShort)
+        {
+          case 0: doExitShort = ShortExit_0(); break;
+          case 1: doExitShort = ShortExit_1(); break;
+          case 2: doExitShort = ShortExit_2(); break;
+          case 3: doExitShort = ShortExit_3(); break;
+          case 4: doExitShort = ShortExit_4(); break;
+          case 5: doExitShort = ShortExit_5(); break;
+          case 6: doExitShort = ShortExit_6(); break;
+          case 7: doExitShort = ShortExit_7(); break;
+          case 8: doExitShort = ShortExit_8(); break;
+          case 9: doExitShort = ShortExit_9(); break;
+          case 10: doExitShort = ShortExit_10(); break;
+          case 11: doExitShort = ShortExit_11(); break;
+        }
+        if (doExitShort)
+        {
+          _lastExitDate = Time[0].Date;
+          if (TrySubmitPyramidingExitShort("Indicator Exit 1")) return;
+          ExitShort("Indicator Exit", "Short");
+          return;
+        }
+        if (_nbS[_activeShort] > 0 && (entryBarIndex >= 0 ? (CurrentBar - entryBarIndex) : 0) >= _nbS[_activeShort]) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitShort("N Bars")) return; ExitShort("N Bars", "Short"); return; }
+        if (_nbpS[_activeShort] > 0 && Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]) > 0 && (entryBarIndex >= 0 ? (CurrentBar - entryBarIndex) : 0) >= _nbpS[_activeShort] - 1) { _lastExitDate = Time[0].Date; if (TrySubmitPyramidingExitShort("N Bars Profit")) return; ExitShort("N Bars Profit", "Short"); return; }
+        if (BarsPeriod.BarsPeriodType != BarsPeriodType.Day && exitOnSessionClose && (Time[0].TimeOfDay >= _sessionCloseTime || (_lastEntryDate != DateTime.MinValue && Time[0].Date != _lastEntryDate))) { _lastExitDate = Time[0].Date; ExitShort("Session Close", "Short"); }
+      }
+      _prevOkLong = okLong;
+      _prevOkShort = okShort;
+    }
+
+    // Capture fills explicitly and optionally forward them to parity diagnostics.
+    protected override void OnExecutionUpdate(Execution execution, string executionId, double price, int quantity, MarketPosition marketPosition, string orderId, DateTime time)
+    {
+      if (execution?.Order == null) return;
+      if (execution.Order.OrderState != OrderState.Filled && execution.Order.OrderState != OrderState.PartFilled) return;
+      if (execution.Order.OrderAction == OrderAction.Buy || execution.Order.OrderAction == OrderAction.SellShort)
+        _lastEntryDate = time.Date;
+      else if (execution.Order.OrderAction == OrderAction.Sell || execution.Order.OrderAction == OrderAction.BuyToCover)
+        _lastExitDate = time.Date;
+    }
+
+    private int ResolveEntryQuantity(double activeStopLoss)
+    {
+      var mode = positionSizingMode ?? "Fixed Size";
+      double entryPrice = Close[0];
+      if (entryPrice <= 0) return Math.Max(1, (int)Math.Round(fixedPositionSize));
+
+      if (string.Equals(mode, "Fixed Size", StringComparison.OrdinalIgnoreCase))
+        return Math.Max(1, (int)Math.Round(fixedPositionSize));
+
+      if (string.Equals(mode, "Fixed Notional", StringComparison.OrdinalIgnoreCase))
+      {
+        double q = fixedNotional / entryPrice;
+        return Math.Max(1, (int)Math.Floor(q));
+      }
+
+      if (string.Equals(mode, "Fixed Dollar Risk", StringComparison.OrdinalIgnoreCase) ||
+          string.Equals(mode, "Percent Equity Risk", StringComparison.OrdinalIgnoreCase))
+      {
+        double riskBudget = string.Equals(mode, "Fixed Dollar Risk", StringComparison.OrdinalIgnoreCase)
+          ? fixedDollarRisk
+          : Math.Max(0.0, (startingEquity + SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit) * (percentEquityRisk / 100.0));
+        if (riskBudget <= 0) return Math.Max(1, (int)Math.Round(fixedPositionSize));
+
+        double pointValue = Instrument.MasterInstrument.PointValue;
+        double riskPerUnit;
+        if (usePerc) riskPerUnit = entryPrice * (activeStopLoss / 100.0) * pointValue;
+        else if (useCurrency) riskPerUnit = activeStopLoss;
+        else riskPerUnit = activeStopLoss * TickSize * pointValue;
+
+        if (riskPerUnit <= 0) return Math.Max(1, (int)Math.Round(fixedPositionSize));
+        return Math.Max(1, (int)Math.Floor(riskBudget / riskPerUnit));
+      }
+
+      return Math.Max(1, (int)Math.Round(fixedPositionSize));
+    }
+
+    private int entryBarIndex = -1;
+    private bool _trailArmed;
+    private double _bestFavPrice;
+    private readonly Stack<int> _entryLots = new Stack<int>();
+
+    private int ResolveExitLotQuantity()
+    {
+      if (_entryLots.Count > 0)
+        return Math.Max(1, _entryLots.Peek());
+      if (!string.Equals(positionEntryMode, "Pyramiding", StringComparison.OrdinalIgnoreCase))
+        return Math.Max(1, Math.Abs(Position.Quantity));
+      int lots = Math.Max(1, Math.Max(entryCount, 1));
+      return Math.Max(1, (int)Math.Ceiling(Math.Abs(Position.Quantity) / (double)lots));
+    }
+
+    private void TrackEntryLayer(int quantity)
+    {
+      if (quantity <= 0) return;
+      _entryLots.Push(quantity);
+      entryCount = _entryLots.Count;
+    }
+
+    private void ConsumeExitLayer(int quantity)
+    {
+      int remaining = Math.Max(0, quantity);
+      while (remaining > 0 && _entryLots.Count > 0)
+      {
+        int top = _entryLots.Pop();
+        if (top > remaining)
+        {
+          _entryLots.Push(top - remaining);
+          remaining = 0;
+        }
+        else remaining -= top;
+      }
+      entryCount = _entryLots.Count;
+    }
+
+    private bool ShouldUseLayeredExit()
+    {
+      return string.Equals(positionEntryMode, "Pyramiding", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(pyramidingExitMode, "Exit All", StringComparison.OrdinalIgnoreCase)
+        && entryCount > 1
+        && Math.Abs(Position.Quantity) > 1;
+    }
+
+    private bool TrySubmitPyramidingExitLong(string signalName)
+    {
+      if (!ShouldUseLayeredExit()) return false;
+      int lotQty = Math.Max(1, Math.Min(Math.Abs(Position.Quantity), ResolveExitLotQuantity()));
+      ExitLong(lotQty, signalName, "Long");
+      ConsumeExitLayer(lotQty);
+      return true;
+    }
+
+    private bool TrySubmitPyramidingExitShort(string signalName)
+    {
+      if (!ShouldUseLayeredExit()) return false;
+      int lotQty = Math.Max(1, Math.Min(Math.Abs(Position.Quantity), ResolveExitLotQuantity()));
+      ExitShort(lotQty, signalName, "Short");
+      ConsumeExitLayer(lotQty);
+      return true;
+    }
+
+        // LEAN-compatible MACD implementation.
+        // NinjaTrader's built-in MACD initializes differently, so this helper uses LEAN-style EMA seeding
+        // to keep exported indicator decisions aligned with the backtest engine.
+        private readonly System.Collections.Generic.Dictionary<string, LeanMacdSeriesState> _leanMacdStates = new System.Collections.Generic.Dictionary<string, LeanMacdSeriesState>();
+
+        private double LeanMacd(int fastPeriod, int slowPeriod, int signalPeriod, int barsAgo)
+        {
+            return GetLeanMacdSnapshot(fastPeriod, slowPeriod, signalPeriod, barsAgo).Macd;
+        }
+
+        private double LeanMacdSignal(int fastPeriod, int slowPeriod, int signalPeriod, int barsAgo)
+        {
+            return GetLeanMacdSnapshot(fastPeriod, slowPeriod, signalPeriod, barsAgo).Signal;
+        }
+
+        private double LeanMacdHist(int fastPeriod, int slowPeriod, int signalPeriod, int barsAgo)
+        {
+            return GetLeanMacdSnapshot(fastPeriod, slowPeriod, signalPeriod, barsAgo).Histogram;
+        }
+
+        private LeanMacdSnapshot GetLeanMacdSnapshot(int fastPeriod, int slowPeriod, int signalPeriod, int barsAgo)
+        {
+            fastPeriod = Math.Max(1, fastPeriod);
+            slowPeriod = Math.Max(1, slowPeriod);
+            signalPeriod = Math.Max(1, signalPeriod);
+            barsAgo = Math.Max(0, barsAgo);
+
+            if (CurrentBar < barsAgo)
+                return new LeanMacdSnapshot();
+
+            string key = fastPeriod.ToString() + "_" + slowPeriod.ToString() + "_" + signalPeriod.ToString();
+            LeanMacdSeriesState state;
+            if (!_leanMacdStates.TryGetValue(key, out state))
+            {
+                state = new LeanMacdSeriesState(fastPeriod, slowPeriod, signalPeriod);
+                _leanMacdStates[key] = state;
+            }
+
+            state.UpdateToBar(CurrentBar, Close);
+            return state.GetSnapshot(barsAgo);
+        }
+
+        private sealed class LeanMacdSeriesState
+        {
+            private readonly LeanEmaState _fastEma;
+            private readonly LeanEmaState _slowEma;
+            private readonly LeanEmaState _signalEma;
+            private readonly System.Collections.Generic.List<LeanMacdSnapshot> _snapshots = new System.Collections.Generic.List<LeanMacdSnapshot>();
+            private int _lastUpdatedBar = -1;
+
+            public LeanMacdSeriesState(int fastPeriod, int slowPeriod, int signalPeriod)
+            {
+                _fastEma = new LeanEmaState(fastPeriod);
+                _slowEma = new LeanEmaState(slowPeriod);
+                _signalEma = new LeanEmaState(signalPeriod);
+            }
+
+            public void UpdateToBar(int currentBar, ISeries<double> closeSeries)
+            {
+                if (_lastUpdatedBar >= currentBar)
+                    return;
+
+                if (_lastUpdatedBar < 0)
+                {
+                    for (int barsAgo = currentBar; barsAgo >= 0; barsAgo--)
+                        Update(closeSeries[barsAgo]);
+                    _lastUpdatedBar = currentBar;
+                    return;
+                }
+
+                for (int bar = _lastUpdatedBar + 1; bar <= currentBar; bar++)
+                    Update(closeSeries[currentBar - bar]);
+                _lastUpdatedBar = currentBar;
+            }
+
+            public LeanMacdSnapshot GetSnapshot(int barsAgo)
+            {
+                int index = _snapshots.Count - 1 - barsAgo;
+                if (index < 0 || index >= _snapshots.Count)
+                    return new LeanMacdSnapshot();
+
+                return _snapshots[index];
+            }
+
+            private void Update(double input)
+            {
+                double fast = _fastEma.Update(input);
+                double slow = _slowEma.Update(input);
+                double macd = fast - slow;
+                double signal = 0d;
+                double histogram = 0d;
+
+                if (_fastEma.IsReady && _slowEma.IsReady)
+                {
+                    signal = _signalEma.Update(macd);
+                    if (_signalEma.IsReady)
+                        histogram = macd - signal;
+                }
+
+                _snapshots.Add(new LeanMacdSnapshot
+                {
+                    Macd = macd,
+                    Signal = signal,
+                    Histogram = histogram
+                });
+            }
+        }
+
+        private struct LeanMacdSnapshot
+        {
+            public double Macd;
+            public double Signal;
+            public double Histogram;
+        }
+
+        private sealed class LeanEmaState
+        {
+            private readonly int _period;
+            private readonly double _k;
+            private double _initialSum;
+            private double _value;
+            private int _samples;
+
+            public LeanEmaState(int period)
+            {
+                _period = Math.Max(1, period);
+                _k = 2.0d / (_period + 1.0d);
+                _initialSum = 0d;
+                _value = 0d;
+                _samples = 0;
+            }
+
+            public bool IsReady
+            {
+                get { return _samples >= _period; }
+            }
+
+            public double Update(double input)
+            {
+                _samples++;
+
+                if (_samples <= _period)
+                {
+                    _initialSum += input;
+                    if (_samples == _period)
+                        _value = _initialSum / _period;
+                    return _value;
+                }
+
+                _value = input * _k + _value * (1.0d - _k);
+                return _value;
+            }
+        }
+
+        // LEAN-compatible Candlestick Pattern implementations (TA-Lib standard).
+        // Matches QuantConnect.Indicators.CandlestickPatterns algorithms with exact rolling period averages and thresholds.
+        private double LeanShootingStar(int barsAgo) { return ComputeLeanCandlePattern("ShootingStar", barsAgo); }
+        private double LeanStickSandwich(int barsAgo) { return ComputeLeanCandlePattern("StickSandwich", barsAgo); }
+        private double LeanThreeBlackCrows(int barsAgo) { return ComputeLeanCandlePattern("ThreeBlackCrows", barsAgo); }
+        private double LeanThreeWhiteSoldiers(int barsAgo) { return ComputeLeanCandlePattern("ThreeWhiteSoldiers", barsAgo); }
+        private double LeanUpsideGapTwoCrows(int barsAgo) { return ComputeLeanCandlePattern("UpsideGapTwoCrows", barsAgo); }
+        private double LeanDarkCloudCover(int barsAgo) { return ComputeLeanCandlePattern("DarkCloudCover", barsAgo); }
+        private double LeanDoji(int barsAgo) { return ComputeLeanCandlePattern("Doji", barsAgo); }
+        private double LeanEveningStar(int barsAgo) { return ComputeLeanCandlePattern("EveningStar", barsAgo); }
+        private double LeanHammer(int barsAgo) { return ComputeLeanCandlePattern("Hammer", barsAgo); }
+        private double LeanHangingMan(int barsAgo) { return ComputeLeanCandlePattern("HangingMan", barsAgo); }
+        private double LeanInvertedHammer(int barsAgo) { return ComputeLeanCandlePattern("InvertedHammer", barsAgo); }
+        private double LeanMorningStar(int barsAgo) { return ComputeLeanCandlePattern("MorningStar", barsAgo); }
+        private double LeanPiercingLine(int barsAgo) { return ComputeLeanCandlePattern("PiercingLine", barsAgo); }
+        private double LeanBeltHold(int barsAgo) { return ComputeLeanCandlePattern("BeltHold", barsAgo); }
+        private double LeanEngulfing(int barsAgo) { return ComputeLeanCandlePattern("Engulfing", barsAgo); }
+        private double LeanHarami(int barsAgo) { return ComputeLeanCandlePattern("Harami", barsAgo); }
+        private double LeanHaramiCross(int barsAgo) { return ComputeLeanCandlePattern("HaramiCross", barsAgo); }
+        private double LeanTasukiGap(int barsAgo) { return ComputeLeanCandlePattern("TasukiGap", barsAgo); }
+        private double LeanDoubleBottom(int barsAgo) { return ComputeLeanCandlePattern("DoubleBottom", barsAgo); }
+        private double LeanHeadAndShoulders(int barsAgo) { return ComputeLeanCandlePattern("HeadAndShoulders", barsAgo); }
+        private double LeanCupAndHandle(int barsAgo) { return ComputeLeanCandlePattern("CupAndHandle", barsAgo); }
+        private double LeanFlatBase(int barsAgo) { return ComputeLeanFlatBase(barsAgo); }
+        private double LeanConsolidation(int barsAgo) { return ComputeLeanConsolidation(barsAgo); }
+        private double LeanBreakawayGap(int barsAgo) { return ComputeLeanCandlePattern("BreakawayGap", barsAgo); }
+        /// <summary>Calculates whether the bar gapped up by at least the specified percentage threshold.</summary>
+        private double LeanGapUp(double gapPct, int barsAgo = 0) { return ComputeLeanCandlePattern("GapUp", barsAgo, gapPct); }
+        /// <summary>Calculates whether the bar gapped down by at least the specified percentage threshold.</summary>
+        private double LeanGapDown(double gapPct, int barsAgo = 0) { return ComputeLeanCandlePattern("GapDown", barsAgo, gapPct); }
+        /// <summary>Legacy parameterless overload defaulting to 1% gap threshold.</summary>
+        private double LeanGapUp(int barsAgo) { return ComputeLeanCandlePattern("GapUp", barsAgo, 1.0); }
+        /// <summary>Legacy parameterless overload defaulting to 1% gap threshold.</summary>
+        private double LeanGapDown(int barsAgo) { return ComputeLeanCandlePattern("GapDown", barsAgo, 1.0); }
+        private double LeanRisingThreeMethods(int barsAgo) { return ComputeLeanCandlePattern("RisingThreeMethods", barsAgo); }
+        private double LeanFallingThreeMethods(int barsAgo) { return ComputeLeanCandlePattern("FallingThreeMethods", barsAgo); }
+
+        private double GetAvgRealBody(int startBar, int period)
+        {
+            if (startBar < period) return 0.0;
+            double sum = 0;
+            for (int i = 1; i <= period; i++)
+            {
+                int bAgo = CurrentBar - (startBar - i);
+                if (bAgo < 0 || bAgo > CurrentBar) continue;
+                sum += Math.Abs(Close[bAgo] - Open[bAgo]);
+            }
+            return sum / period;
+        }
+
+        private double GetAvgHighLow(int startBar, int period)
+        {
+            if (startBar < period) return 0.0;
+            double sum = 0;
+            for (int i = 1; i <= period; i++)
+            {
+                int bAgo = CurrentBar - (startBar - i);
+                if (bAgo < 0 || bAgo > CurrentBar) continue;
+                sum += (High[bAgo] - Low[bAgo]);
+            }
+            return sum / period;
+        }
+
+        private double ComputeLeanCandlePattern(string patternName, int barsAgo, double param1 = 1.0)
+        {
+            barsAgo = Math.Max(0, barsAgo);
+            int bar = CurrentBar - barsAgo;
+            if (bar < 0) return 0.0;
+
+            int b0 = barsAgo;
+            int b1 = barsAgo + 1;
+            int b2 = barsAgo + 2;
+            int b3 = barsAgo + 3;
+
+            if (patternName == "ShootingStar")
+            {
+                if (bar < 11) return 0.0;
+                double o = Open[b0], h = High[b0], l = Low[b0], c = Close[b0];
+                double rb = Math.Abs(c - o);
+                double upper = h - Math.Max(o, c);
+                double lower = Math.Min(o, c) - l;
+                double prevO = Open[b1], prevC = Close[b1];
+                bool isPattern = rb < GetAvgRealBody(bar, 10) &&
+                                 upper > rb &&
+                                 lower < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Math.Min(o, c) > Math.Max(prevO, prevC);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "StickSandwich")
+            {
+                if (bar < 7) return 0.0;
+                bool isPattern = Close[b2] < Open[b2] &&
+                                 Close[b1] >= Open[b1] &&
+                                 Close[b0] < Open[b0] &&
+                                 Low[b1] > Close[b2] &&
+                                 Math.Abs(Close[b0] - Close[b2]) <= 0.05 * GetAvgHighLow(bar - 2, 5);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "ThreeBlackCrows")
+            {
+                if (bar < 13) return 0.0;
+                bool isPattern = Close[b3] >= Open[b3] &&
+                                 Close[b2] < Open[b2] &&
+                                 (Math.Min(Open[b2], Close[b2]) - Low[b2]) < 0.1 * GetAvgHighLow(bar - 2, 10) &&
+                                 Close[b1] < Open[b1] &&
+                                 (Math.Min(Open[b1], Close[b1]) - Low[b1]) < 0.1 * GetAvgHighLow(bar - 1, 10) &&
+                                 Close[b0] < Open[b0] &&
+                                 (Math.Min(Open[b0], Close[b0]) - Low[b0]) < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Open[b1] < Open[b2] && Open[b1] > Close[b2] &&
+                                 Open[b0] < Open[b1] && Open[b0] > Close[b1] &&
+                                 High[b3] > Close[b2] &&
+                                 Close[b2] > Close[b1] && Close[b1] > Close[b0];
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "ThreeWhiteSoldiers")
+            {
+                if (bar < 12) return 0.0;
+                bool isPattern = Close[b2] >= Open[b2] &&
+                                 (High[b2] - Math.Max(Open[b2], Close[b2])) < 0.1 * GetAvgHighLow(bar - 2, 10) &&
+                                 Close[b1] >= Open[b1] &&
+                                 (High[b1] - Math.Max(Open[b1], Close[b1])) < 0.1 * GetAvgHighLow(bar - 1, 10) &&
+                                 Close[b0] >= Open[b0] &&
+                                 (High[b0] - Math.Max(Open[b0], Close[b0])) < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Close[b0] > Close[b1] && Close[b1] > Close[b2] &&
+                                 Open[b1] > Open[b2] && Open[b1] <= Close[b2] + 0.2 * GetAvgHighLow(bar - 2, 5) &&
+                                 Open[b0] > Open[b1] && Open[b0] <= Close[b1] + 0.2 * GetAvgHighLow(bar - 1, 5) &&
+                                 Math.Abs(Close[b1] - Open[b1]) > Math.Abs(Close[b2] - Open[b2]) - 0.6 * GetAvgHighLow(bar - 2, 5) &&
+                                 Math.Abs(Close[b0] - Open[b0]) > Math.Abs(Close[b1] - Open[b1]) - 0.6 * GetAvgHighLow(bar - 1, 5) &&
+                                 Math.Abs(Close[b0] - Open[b0]) > GetAvgRealBody(bar, 10);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "UpsideGapTwoCrows")
+            {
+                if (bar < 12) return 0.0;
+                bool isPattern = Close[b2] >= Open[b2] &&
+                                 Math.Abs(Close[b2] - Open[b2]) > GetAvgRealBody(bar - 2, 10) &&
+                                 Close[b1] < Open[b1] &&
+                                 Math.Abs(Close[b1] - Open[b1]) <= GetAvgRealBody(bar - 1, 10) &&
+                                 Math.Min(Open[b1], Close[b1]) > Math.Max(Open[b2], Close[b2]) &&
+                                 Close[b0] < Open[b0] &&
+                                 Open[b0] > Open[b1] && Close[b0] < Close[b1] &&
+                                 Close[b0] > Close[b2];
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "DarkCloudCover")
+            {
+                if (bar < 11) return 0.0;
+                double rb1 = Math.Abs(Close[b1] - Open[b1]);
+                bool isPattern = Close[b1] >= Open[b1] &&
+                                 rb1 > GetAvgRealBody(bar - 1, 10) &&
+                                 Close[b0] < Open[b0] &&
+                                 Open[b0] > High[b1] &&
+                                 Close[b0] > Open[b1] &&
+                                 Close[b0] < Close[b1] - rb1 * 0.5;
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "Doji")
+            {
+                if (bar < 10) return 0.0;
+                bool isPattern = Math.Abs(Close[b0] - Open[b0]) <= 0.1 * GetAvgHighLow(bar, 10);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "EveningStar")
+            {
+                if (bar < 12) return 0.0;
+                double rb2 = Math.Abs(Close[b2] - Open[b2]);
+                bool isPattern = Close[b2] >= Open[b2] &&
+                                 rb2 > GetAvgRealBody(bar - 2, 10) &&
+                                 Math.Abs(Close[b1] - Open[b1]) <= GetAvgRealBody(bar - 1, 10) &&
+                                 Math.Min(Open[b1], Close[b1]) > Math.Max(Open[b2], Close[b2]) &&
+                                 Math.Abs(Close[b0] - Open[b0]) > GetAvgRealBody(bar, 10) &&
+                                 Close[b0] < Open[b0] &&
+                                 Close[b0] < Close[b2] - rb2 * 0.3;
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "Hammer")
+            {
+                if (bar < 11) return 0.0;
+                double o = Open[b0], h = High[b0], l = Low[b0], c = Close[b0];
+                double rb = Math.Abs(c - o);
+                double upper = h - Math.Max(o, c);
+                double lower = Math.Min(o, c) - l;
+                bool isPattern = rb < GetAvgRealBody(bar, 10) &&
+                                 lower > rb &&
+                                 upper < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Math.Min(c, o) <= Low[b1] + 0.2 * GetAvgHighLow(bar - 1, 5);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "HangingMan")
+            {
+                if (bar < 11) return 0.0;
+                double o = Open[b0], h = High[b0], l = Low[b0], c = Close[b0];
+                double rb = Math.Abs(c - o);
+                double upper = h - Math.Max(o, c);
+                double lower = Math.Min(o, c) - l;
+                bool isPattern = rb < GetAvgRealBody(bar, 10) &&
+                                 lower > rb &&
+                                 upper < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Math.Min(c, o) >= High[b1] - 0.2 * GetAvgHighLow(bar - 1, 5);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "InvertedHammer")
+            {
+                if (bar < 11) return 0.0;
+                double o = Open[b0], h = High[b0], l = Low[b0], c = Close[b0];
+                double rb = Math.Abs(c - o);
+                double upper = h - Math.Max(o, c);
+                double lower = Math.Min(o, c) - l;
+                bool isPattern = rb < GetAvgRealBody(bar, 10) &&
+                                 upper > rb &&
+                                 lower < 0.1 * GetAvgHighLow(bar, 10) &&
+                                 Math.Max(o, c) < Math.Min(Open[b1], Close[b1]);
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "MorningStar")
+            {
+                if (bar < 12) return 0.0;
+                double rb2 = Math.Abs(Close[b2] - Open[b2]);
+                bool isPattern = Close[b2] < Open[b2] &&
+                                 rb2 > GetAvgRealBody(bar - 2, 10) &&
+                                 Math.Abs(Close[b1] - Open[b1]) <= GetAvgRealBody(bar - 1, 10) &&
+                                 Math.Max(Open[b1], Close[b1]) < Math.Min(Open[b2], Close[b2]) &&
+                                 Math.Abs(Close[b0] - Open[b0]) > GetAvgRealBody(bar, 10) &&
+                                 Close[b0] >= Open[b0] &&
+                                 Close[b0] > Close[b2] + rb2 * 0.3;
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "PiercingLine")
+            {
+                if (bar < 11) return 0.0;
+                double rb1 = Math.Abs(Close[b1] - Open[b1]);
+                bool isPattern = Close[b1] < Open[b1] &&
+                                 rb1 > GetAvgRealBody(bar - 1, 10) &&
+                                 Close[b0] >= Open[b0] &&
+                                 Math.Abs(Close[b0] - Open[b0]) > GetAvgRealBody(bar, 10) &&
+                                 Open[b0] < Low[b1] &&
+                                 Close[b0] < Open[b1] &&
+                                 Close[b0] > Close[b1] + rb1 * 0.5;
+                return isPattern ? 1.0 : 0.0;
+            }
+            if (patternName == "BeltHold")
+            {
+                if (bar < 10) return 0.0;
+                double o = Open[b0], h = High[b0], l = Low[b0], c = Close[b0];
+                double rb = Math.Abs(c - o);
+                double avgLong = GetAvgRealBody(bar, 10);
+                double avgHl = GetAvgHighLow(bar, 10);
+                if (rb > avgLong)
+                {
+                    if (c >= o && (o - l) < 0.1 * avgHl) return 1.0;
+                    if (c < o && (h - o) < 0.1 * avgHl) return -1.0;
+                }
+                return 0.0;
+            }
+            if (patternName == "Engulfing")
+            {
+                if (bar < 2) return 0.0;
+                double o0 = Open[b0], c0 = Close[b0], o1 = Open[b1], c1 = Close[b1];
+                if (c0 >= o0 && c1 < o1 && c0 > o1 && o0 < c1) return 1.0;
+                if (c0 < o0 && c1 >= o1 && o0 > c1 && c0 < o1) return -1.0;
+                return 0.0;
+            }
+            if (patternName == "Harami")
+            {
+                if (bar < 11) return 0.0;
+                double o0 = Open[b0], c0 = Close[b0], o1 = Open[b1], c1 = Close[b1];
+                if (Math.Abs(c1 - o1) > GetAvgRealBody(bar - 1, 10) &&
+                    Math.Abs(c0 - o0) <= GetAvgRealBody(bar, 10) &&
+                    Math.Max(c0, o0) < Math.Max(c1, o1) &&
+                    Math.Min(c0, o0) > Math.Min(c1, o1))
+                {
+                    return c1 >= o1 ? -1.0 : 1.0;
+                }
+                return 0.0;
+            }
+            if (patternName == "HaramiCross")
+            {
+                if (bar < 11) return 0.0;
+                double o0 = Open[b0], c0 = Close[b0], o1 = Open[b1], c1 = Close[b1];
+                if (Math.Abs(c1 - o1) > GetAvgRealBody(bar - 1, 10) &&
+                    Math.Abs(c0 - o0) <= 0.1 * GetAvgHighLow(bar, 10) &&
+                    Math.Max(c0, o0) < Math.Max(c1, o1) &&
+                    Math.Min(c0, o0) > Math.Min(c1, o1))
+                {
+                    return c1 >= o1 ? -1.0 : 1.0;
+                }
+                return 0.0;
+            }
+            if (patternName == "TasukiGap")
+            {
+                if (bar < 7) return 0.0;
+                double o0 = Open[b0], c0 = Close[b0], o1 = Open[b1], c1 = Close[b1], o2 = Open[b2], c2 = Close[b2];
+                double avgNear = 0.2 * GetAvgHighLow(bar - 1, 5);
+                if (Math.Min(o1, c1) > Math.Max(o2, c2) &&
+                    c1 >= o1 && c0 < o0 &&
+                    o0 < c1 && o0 > o1 &&
+                    c0 < o1 && c0 > Math.Max(c2, o2) &&
+                    Math.Abs(Math.Abs(c1 - o1) - Math.Abs(c0 - o0)) < avgNear)
+                    return 1.0;
+                if (Math.Max(o1, c1) < Math.Min(o2, c2) &&
+                    c1 < o1 && c0 >= o0 &&
+                    o0 < o1 && o0 > c1 &&
+                    c0 > o1 && c0 < Math.Min(c2, o2) &&
+                    Math.Abs(Math.Abs(c1 - o1) - Math.Abs(c0 - o0)) < avgNear)
+                    return -1.0;
+                return 0.0;
+            }
+            if (patternName == "DoubleBottom")
+            {
+                if (bar < 35) return 0.0;
+                double curLow = Low[b0];
+                bool isPivotLow0 = true;
+                for (int k = 1; k <= 4; k++)
+                {
+                    if (Low[b0 + k] < curLow) { isPivotLow0 = false; break; }
+                }
+                if (!isPivotLow0) return 0.0;
+
+                for (int sep = 2; sep <= 30; sep++)
+                {
+                    int bA = b0 + sep + 1;
+                    if (bA + 4 > CurrentBar) break;
+                    double aLow = Low[bA];
+                    bool isPivotA = true;
+                    for (int k = 1; k <= 4; k++)
+                    {
+                        if (Low[bA + k] < aLow) { isPivotA = false; break; }
+                    }
+                    if (isPivotA)
+                    {
+                        double diffPct = Math.Abs(curLow - aLow) / Math.Max(1e-6, aLow);
+                        if (diffPct <= 0.05)
+                        {
+                            bool undercut = false;
+                            for (int mid = b0 + 1; mid < bA; mid++)
+                            {
+                                if (Low[mid] < aLow * 0.95) { undercut = true; break; }
+                            }
+                            if (!undercut) return 1.0;
+                        }
+                    }
+                }
+                return 0.0;
+            }
+            if (patternName == "HeadAndShoulders")
+            {
+                if (bar < 65) return 0.0;
+                // Right Shoulder at b1
+                if (High[b1] <= High[b0] || High[b1] <= High[b2]) return 0.0;
+                double rsHigh = High[b1];
+
+                for (int sepHead = 2; sepHead <= 60; sepHead++)
+                {
+                    int bHead = b1 + sepHead;
+                    if (bHead + 1 > CurrentBar) break;
+                    if (High[bHead] <= High[bHead - 1] || High[bHead] <= High[bHead + 1]) continue;
+                    double headHigh = High[bHead];
+                    if (headHigh <= rsHigh) continue;
+
+                    for (int sepLS = 2; sepLS <= 60; sepLS++)
+                    {
+                        int bLS = bHead + sepLS;
+                        if (bLS + 1 > CurrentBar) break;
+                        if (High[bLS] <= High[bLS - 1] || High[bLS] <= High[bLS + 1]) continue;
+                        double lsHigh = High[bLS];
+                        if (headHigh <= lsHigh) continue;
+                        if (Math.Abs(rsHigh - lsHigh) / Math.Max(1e-6, lsHigh) <= 0.15)
+                            return 1.0;
+                    }
+                }
+                return 0.0;
+            }
+            if (patternName == "GapUp")
+            {
+                if (bar < 2) return 0.0;
+                double threshold = param1 > 0.05 ? param1 / 100.0 : param1;
+                return (Open[b0] - Close[b1]) / Math.Max(1e-6, Close[b1]) >= threshold ? 1.0 : 0.0;
+            }
+            if (patternName == "GapDown")
+            {
+                if (bar < 2) return 0.0;
+                double threshold = param1 > 0.05 ? param1 / 100.0 : param1;
+                return (Close[b1] - Open[b0]) / Math.Max(1e-6, Close[b1]) >= threshold ? 1.0 : 0.0;
+            }
+            if (patternName == "BreakawayGap")
+            {
+                if (bar < 12) return 0.0;
+                double gapPct = (Open[b0] - Close[b1]) / Math.Max(1e-6, Close[b1]);
+                if (gapPct >= 0.02)
+                {
+                    double priorHigh = double.MinValue;
+                    for (int k = 1; k <= 5; k++)
+                        priorHigh = Math.Max(priorHigh, High[b0 + k]);
+                    if (High[b0] > priorHigh) return 1.0;
+                }
+                return 0.0;
+            }
+            if (patternName == "Consolidation")
+            {
+                return ComputeLeanConsolidation(barsAgo);
+            }
+            if (patternName == "FlatBase")
+            {
+                return ComputeLeanFlatBase(barsAgo);
+            }
+            if (patternName == "CupAndHandle")
+            {
+                if (bar < 45) return 0.0;
+                double maxH = double.MinValue;
+                for (int k = 1; k <= 40; k++)
+                    maxH = Math.Max(maxH, High[b0 + k]);
+                if (High[b0] >= maxH * 0.99) return 1.0;
+                return 0.0;
+            }
+            if (patternName == "RisingThreeMethods")
+            {
+                if (bar < 15) return 0.0;
+                int b4 = barsAgo + 4;
+                bool is1LongWhite = Close[b4] >= Open[b4] && Math.Abs(Close[b4] - Open[b4]) > GetAvgRealBody(bar - 4, 10);
+                bool is234Short = Math.Abs(Close[b3] - Open[b3]) <= GetAvgRealBody(bar - 3, 10) &&
+                                  Math.Abs(Close[b2] - Open[b2]) <= GetAvgRealBody(bar - 2, 10) &&
+                                  Math.Abs(Close[b1] - Open[b1]) <= GetAvgRealBody(bar - 1, 10);
+                bool is5WhiteBreakout = Close[b0] >= Open[b0] && Close[b0] > Close[b4];
+                return (is1LongWhite && is234Short && is5WhiteBreakout) ? 1.0 : 0.0;
+            }
+            if (patternName == "FallingThreeMethods")
+            {
+                if (bar < 15) return 0.0;
+                int b4 = barsAgo + 4;
+                bool is1LongBlack = Close[b4] < Open[b4] && Math.Abs(Close[b4] - Open[b4]) > GetAvgRealBody(bar - 4, 10);
+                bool is234Short = Math.Abs(Close[b3] - Open[b3]) <= GetAvgRealBody(bar - 3, 10) &&
+                                  Math.Abs(Close[b2] - Open[b2]) <= GetAvgRealBody(bar - 2, 10) &&
+                                  Math.Abs(Close[b1] - Open[b1]) <= GetAvgRealBody(bar - 1, 10);
+                bool is5BlackBreakout = Close[b0] < Open[b0] && Close[b0] < Close[b4];
+                return (is1LongBlack && is234Short && is5BlackBreakout) ? 1.0 : 0.0;
+            }
+            return 0.0;
+        }
+
+        // LEAN-compatible FlatBase pattern implementation matching QuantConnect.Indicators.CandlestickPatterns.FlatBase.
+        // Uses a 2-stage state machine (SearchBase -> AwaitBreakout) with prior uptrend confirmation, maximum depth threshold,
+        // and pivot breakout logic to ensure 100% signal parity with LEAN backtest results.
+        private enum LeanFlatBaseState { SearchBase, AwaitBreakout }
+        private LeanFlatBaseState _leanFbState = LeanFlatBaseState.SearchBase;
+        private double _leanFbPivot = 0;
+        private double _leanFbBaseMinLow = 0;
+        private int _leanFbLastProcessedBar = -1;
+        private readonly System.Collections.Generic.Dictionary<int, double> _leanFbHistory = new System.Collections.Generic.Dictionary<int, double>();
+
+        private double ComputeLeanFlatBase(int barsAgo)
+        {
+            barsAgo = Math.Max(0, barsAgo);
+            int targetBar = CurrentBar - barsAgo;
+            if (targetBar < 0) return 0.0;
+
+            EnsureLeanFlatBaseProcessed();
+
+            double val;
+            if (_leanFbHistory.TryGetValue(targetBar, out val))
+                return val;
+            return 0.0;
+        }
+
+        private void EnsureLeanFlatBaseProcessed()
+        {
+            if (CurrentBar < _leanFbLastProcessedBar)
+            {
+                _leanFbLastProcessedBar = -1;
+                _leanFbState = LeanFlatBaseState.SearchBase;
+                _leanFbPivot = 0;
+                _leanFbBaseMinLow = 0;
+                _leanFbHistory.Clear();
+            }
+            if (CurrentBar <= _leanFbLastProcessedBar)
+                return;
+
+            int start = _leanFbLastProcessedBar < 0 ? 0 : _leanFbLastProcessedBar + 1;
+            for (int b = start; b <= CurrentBar; b++)
+            {
+                int bAgo = CurrentBar - b;
+                double val = EvaluateLeanFlatBaseBar(bAgo);
+                _leanFbHistory[b] = val;
+                if (_leanFbHistory.Count > 500)
+                    _leanFbHistory.Remove(b - 500);
+            }
+            _leanFbLastProcessedBar = CurrentBar;
+        }
+
+        private double EvaluateLeanFlatBaseBar(int bAgo)
+        {
+            int minBaseBars = 7;
+            int maxBaseBars = 70;
+            double maxDepthPct = 0.20;
+            int uptrendLookback = 20;
+            double uptrendMinRisePct = 0.01;
+
+            int n = CurrentBar - bAgo + 1;
+            if (n < maxBaseBars + uptrendLookback + 5)
+                return 0.0;
+
+            switch (_leanFbState)
+            {
+                case LeanFlatBaseState.SearchBase:
+                    double localMax = double.MinValue;
+                    double localMin = double.MaxValue;
+                    for (int i = 0; i < minBaseBars - 1; i++)
+                    {
+                        double h = High[bAgo + i];
+                        double l = Low[bAgo + i];
+                        if (h > localMax) localMax = h;
+                        if (l < localMin) localMin = l;
+                    }
+
+                    for (int len = minBaseBars; len <= maxBaseBars; len++)
+                    {
+                        if (len > n) break;
+                        double h = High[bAgo + len - 1];
+                        double l = Low[bAgo + len - 1];
+                        if (h > localMax) localMax = h;
+                        if (l < localMin) localMin = l;
+
+                        if (localMax <= 0) continue;
+                        double depthPct = (localMax - localMin) / localMax;
+                        if (depthPct > maxDepthPct) continue;
+
+                        int startIdx = bAgo + len;
+                        int endIdx = bAgo + len + uptrendLookback - 1;
+                        if (endIdx > CurrentBar) continue;
+                        double startPrice = Close[endIdx];
+                        double endPrice = Close[startIdx];
+                        if (startPrice <= 0) continue;
+                        double risePct = (endPrice - startPrice) / startPrice;
+                        if (risePct < uptrendMinRisePct) continue;
+
+                        _leanFbPivot = localMax;
+                        _leanFbBaseMinLow = localMin;
+                        _leanFbState = LeanFlatBaseState.AwaitBreakout;
+                        break;
+                    }
+                    return 0.0;
+
+                case LeanFlatBaseState.AwaitBreakout:
+                    if (High[bAgo] >= _leanFbPivot)
+                    {
+                        _leanFbState = LeanFlatBaseState.SearchBase;
+                        return 1.0;
+                    }
+                    if (_leanFbBaseMinLow > 0 && Low[bAgo] < _leanFbBaseMinLow * 0.99)
+                    {
+                        _leanFbState = LeanFlatBaseState.SearchBase;
+                    }
+                    return 0.0;
+
+                default:
+                    return 0.0;
+            }
+        }
+
+        // LEAN-compatible Consolidation pattern implementation matching QuantConnect.Indicators.CandlestickPatterns.Consolidation.
+        // Uses a 2-stage state machine (SearchBase -> AwaitBreakout) with rolling box consolidation, maximum depth tolerance,
+        // and pivot breakout logic to ensure 100% signal parity with LEAN backtest results.
+        private enum LeanConsolidationState { SearchBase, AwaitBreakout }
+        private LeanConsolidationState _leanCsState = LeanConsolidationState.SearchBase;
+        private double _leanCsPivot = 0;
+        private double _leanCsBaseMinLow = 0;
+        private int _leanCsLastProcessedBar = -1;
+        private readonly System.Collections.Generic.Dictionary<int, double> _leanCsHistory = new System.Collections.Generic.Dictionary<int, double>();
+
+        private double ComputeLeanConsolidation(int barsAgo)
+        {
+            barsAgo = Math.Max(0, barsAgo);
+            int targetBar = CurrentBar - barsAgo;
+            if (targetBar < 0) return 0.0;
+
+            EnsureLeanConsolidationProcessed();
+
+            double val;
+            if (_leanCsHistory.TryGetValue(targetBar, out val))
+                return val;
+            return 0.0;
+        }
+
+        private void EnsureLeanConsolidationProcessed()
+        {
+            if (CurrentBar < _leanCsLastProcessedBar)
+            {
+                _leanCsLastProcessedBar = -1;
+                _leanCsState = LeanConsolidationState.SearchBase;
+                _leanCsPivot = 0;
+                _leanCsBaseMinLow = 0;
+                _leanCsHistory.Clear();
+            }
+            if (CurrentBar <= _leanCsLastProcessedBar)
+                return;
+
+            int start = _leanCsLastProcessedBar < 0 ? 0 : _leanCsLastProcessedBar + 1;
+            for (int b = start; b <= CurrentBar; b++)
+            {
+                int bAgo = CurrentBar - b;
+                double val = EvaluateLeanConsolidationBar(bAgo);
+                _leanCsHistory[b] = val;
+                if (_leanCsHistory.Count > 500)
+                    _leanCsHistory.Remove(b - 500);
+            }
+            _leanCsLastProcessedBar = CurrentBar;
+        }
+
+        private double EvaluateLeanConsolidationBar(int bAgo)
+        {
+            int minBaseBars = 20;
+            int maxBaseBars = 220;
+            double maxDepthPct = 0.40;
+            bool requireUptrend = false;
+            int uptrendLookback = 30;
+            double uptrendMinRisePct = 0.01;
+            double undercutCancelPct = 0.03;
+
+            int n = CurrentBar - bAgo + 1;
+            if (n < maxBaseBars + uptrendLookback + 5)
+                return 0.0;
+
+            switch (_leanCsState)
+            {
+                case LeanConsolidationState.SearchBase:
+                    double localMax = double.MinValue;
+                    double localMin = double.MaxValue;
+                    for (int i = 0; i < minBaseBars - 1; i++)
+                    {
+                        double h = High[bAgo + i];
+                        double l = Low[bAgo + i];
+                        if (h > localMax) localMax = h;
+                        if (l < localMin) localMin = l;
+                    }
+
+                    // Monotonic property: depth (hi - lo) / hi only widens as the window grows.
+                    if (localMax > 0 && (localMax - localMin) / localMax > maxDepthPct) return 0.0;
+
+                    for (int len = minBaseBars; len <= maxBaseBars; len++)
+                    {
+                        if (len > n) break;
+                        double h = High[bAgo + len - 1];
+                        double l = Low[bAgo + len - 1];
+                        if (h > localMax) localMax = h;
+                        if (l < localMin) localMin = l;
+
+                        if (localMax <= 0) continue;
+                        double depthPct = (localMax - localMin) / localMax;
+                        if (depthPct > maxDepthPct) break;
+
+                        if (requireUptrend)
+                        {
+                            int startIdx = bAgo + len;
+                            int endIdx = bAgo + len + uptrendLookback - 1;
+                            if (endIdx > CurrentBar) continue;
+                            double startPrice = Close[endIdx];
+                            double endPrice = Close[startIdx];
+                            if (startPrice <= 0) continue;
+                            double risePct = (endPrice - startPrice) / startPrice;
+                            if (risePct < uptrendMinRisePct) continue;
+                        }
+
+                        _leanCsPivot = localMax;
+                        _leanCsBaseMinLow = localMin;
+                        _leanCsState = LeanConsolidationState.AwaitBreakout;
+                        break;
+                    }
+                    return 0.0;
+
+                case LeanConsolidationState.AwaitBreakout:
+                    if (High[bAgo] >= _leanCsPivot)
+                    {
+                        _leanCsState = LeanConsolidationState.SearchBase;
+                        return 1.0;
+                    }
+                    if (_leanCsBaseMinLow > 0 && Low[bAgo] < _leanCsBaseMinLow * (1.0 - undercutCancelPct))
+                    {
+                        _leanCsState = LeanConsolidationState.SearchBase;
+                    }
+                    return 0.0;
+
+                default:
+                    return 0.0;
+            }
+        }
+
+    // Safe Open Interest series wrapper that maps to NinjaTrader's native COT(4).Cot4 report field,
+    // gracefully returning 0 instead of throwing an unhandled exception if COT data is unpopulated or in warmup.
+    private sealed class OpenInterestSeries
+    {
+        private readonly Strategy _owner;
+        public OpenInterestSeries(Strategy owner) { _owner = owner; }
+        public double this[int barsAgo]
+        {
+            get
+            {
+                try
+                {
+                    var c = _owner.COT(4);
+                    if (c != null && c.Cot4 != null && _owner.CurrentBar >= barsAgo)
+                        return c.Cot4[barsAgo];
+                }
+                catch { }
+                return 0d;
+            }
+        }
+    }
+    private OpenInterestSeries _openInterestSeries;
+    private OpenInterestSeries OpenInterest
+    {
+        get
+        {
+            if (_openInterestSeries == null)
+                _openInterestSeries = new OpenInterestSeries(this);
+            return _openInterestSeries;
+        }
+    }
+
+    private double ComputeTrueRange(int barsAgo)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (CurrentBar < barsAgo + 1)
+        return High[safeBarsAgo] - Low[safeBarsAgo];
+      double h = High[barsAgo];
+      double l = Low[barsAgo];
+      double pc = Close[barsAgo + 1];
+      double tr1 = h - l;
+      double tr2 = Math.Abs(h - pc);
+      double tr3 = Math.Abs(l - pc);
+      return Math.Max(tr1, Math.Max(tr2, tr3));
+    }
+
+    private double RWIHigh(int period, int barsAgo = 0)
+    {
+      if (period <= 0) period = 14;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double maxRwi = 0d;
+      double currentHigh = High[barsAgo];
+      for (int i = 1; i <= period; i++)
+      {
+        double sumTr = 0d;
+        for (int j = 1; j <= i; j++)
+          sumTr += ComputeTrueRange(barsAgo + j);
+        double atr = sumTr / i;
+        double denom = atr * Math.Sqrt(i);
+        if (denom > 0d)
+        {
+          double rwi = (currentHigh - Low[barsAgo + i]) / denom;
+          if (rwi > maxRwi) maxRwi = rwi;
+        }
+      }
+      return maxRwi;
+    }
+
+    private double RWILow(int period, int barsAgo = 0)
+    {
+      if (period <= 0) period = 14;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double maxRwi = 0d;
+      double currentLow = Low[barsAgo];
+      for (int i = 1; i <= period; i++)
+      {
+        double sumTr = 0d;
+        for (int j = 1; j <= i; j++)
+          sumTr += ComputeTrueRange(barsAgo + j);
+        double atr = sumTr / i;
+        double denom = atr * Math.Sqrt(i);
+        if (denom > 0d)
+        {
+          double rwi = (High[barsAgo + i] - currentLow) / denom;
+          if (rwi > maxRwi) maxRwi = rwi;
+        }
+      }
+      return maxRwi;
+    }
+
+    private double RWI(int period, int barsAgo = 0)
+    {
+      return RWIHigh(period, barsAgo) - RWILow(period, barsAgo);
+    }
+
+    private double RandomWalkHigh(int period, int barsAgo = 0)
+    {
+      return RWIHigh(period, barsAgo);
+    }
+
+    private double RandomWalkLow(int period, int barsAgo = 0)
+    {
+      return RWILow(period, barsAgo);
+    }
+
+    private double RandomWalkIndex(int period, int barsAgo = 0)
+    {
+      return RWI(period, barsAgo);
+    }
+
+    private double LinearRegressionSlope(int period, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (period <= 1) return 0d;
+      if (CurrentBar < barsAgo + period - 1) return 0d;
+      double meanX = (period + 1d) / 2d;
+      double varX = (period * (period * period - 1d)) / 12d;
+      if (varX == 0d) return 0d;
+
+      double covXY = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        double x = period - i;
+        double y = Close[i + barsAgo];
+        covXY += (x - meanX) * y;
+      }
+      return covXY / varX;
+    }
+
+    private double TimeSeriesForecast(int period, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (period <= 1) return Close[safeBarsAgo];
+      if (CurrentBar < barsAgo + period - 1) return Close[safeBarsAgo];
+      double slope = LinearRegressionSlope(period, barsAgo);
+      double sumY = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        sumY += Close[i + barsAgo];
+      }
+      double meanY = sumY / period;
+      return meanY + (slope * ((period + 1d) / 2d));
+    }
+
+    private new double TSF(int period, int barsAgo = 0)
+    {
+      return TimeSeriesForecast(period, barsAgo);
+    }
+
+    private double Forecast(int period, int barsAgo = 0)
+    {
+      return TimeSeriesForecast(period, barsAgo);
+    }
+
+    private double LinearRegression(int period, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (period <= 1) return Close[safeBarsAgo];
+      if (CurrentBar < barsAgo + period - 1) return Close[safeBarsAgo];
+      double slope = LinearRegressionSlope(period, barsAgo);
+      double sumY = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        sumY += Close[i + barsAgo];
+      }
+      double meanY = sumY / period;
+      return meanY + (slope * ((period - 1d) / 2d));
+    }
+
+    private double ZScoreValue(int period, int barsAgo)
+    {
+      period = Math.Max(2, period);
+      barsAgo = Math.Max(0, barsAgo);
+      int available = Math.Min(period, CurrentBar - barsAgo + 1);
+      if (available < 2)
+        return 0d;
+
+      double mean = 0d;
+      for (int i = barsAgo; i < barsAgo + available; i++)
+        mean += Close[i];
+      mean /= available;
+
+      double variance = 0d;
+      for (int i = barsAgo; i < barsAgo + available; i++)
+      {
+        double delta = Close[i] - mean;
+        variance += delta * delta;
+      }
+      variance /= available;
+
+      double stdDev = Math.Sqrt(variance);
+      return stdDev <= 0d ? 0d : (Close[barsAgo] - mean) / stdDev;
+    }
+
+    // NinjaTrader-compatible Hurst exponent approximation matching Hurst(length) = (log(MAX(High,len)-MIN(Low,len)) - log(AFATR(len))) / log(len).
+    private double ComputeHurst(int period, int barsAgo = 0)
+    {
+      period = Math.Max(2, period);
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period)
+        return 0.5d;
+
+      double maxH = double.MinValue;
+      double minL = double.MaxValue;
+      double trSum = 0d;
+
+      for (int i = 0; i < period; i++)
+      {
+        int b = barsAgo + i;
+        double h = High[b];
+        double l = Low[b];
+        if (h > maxH) maxH = h;
+        if (l < minL) minL = l;
+
+        double pc = Close[b + 1];
+        double tr = Math.Max(h - l, Math.Max(Math.Abs(h - pc), Math.Abs(l - pc)));
+        trSum += tr;
+      }
+
+      double range = maxH - minL;
+      double afatr = trSum / period;
+      if (range <= 0d || afatr <= 0d)
+        return 0.5d;
+
+      double hurst = (Math.Log(range) - Math.Log(afatr)) / Math.Log(period);
+      if (double.IsNaN(hurst) || double.IsInfinity(hurst))
+        return 0.5d;
+
+      return hurst;
+    }
+
+    private sealed class StratGenHurstSeries
+    {
+      private readonly Func<int, int, double> _eval;
+      private readonly int _period;
+
+      public StratGenHurstSeries(Func<int, int, double> eval, int period)
+      {
+        _eval = eval;
+        _period = Math.Max(2, period);
+      }
+
+      public double this[int barsAgo]
+      {
+        get { return _eval(_period, barsAgo); }
+      }
+    }
+
+    private new StratGenHurstSeries Hurst(int period)
+    {
+      return new StratGenHurstSeries(ComputeHurst, period);
+    }
+
+    // Chande Momentum Oscillator (CMO) over the specified lookback period.
+    private double CMO(int period, int barsAgo = 0)
+    {
+      if (period <= 0) period = 14;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double up = 0d, down = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        double diff = Close[i + barsAgo] - Close[i + barsAgo + 1];
+        if (diff > 0d) up += diff;
+        else down -= diff;
+      }
+      double sum = up + down;
+      return sum == 0d ? 0d : 100d * ((up - down) / sum);
+    }
+
+    // Relative Vigor Index (RVI) raw close-to-open vs. high-to-low ratio over the lookback period.
+    private double RVI(int period, int barsAgo = 0)
+    {
+      if (period <= 0) period = 10;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double num = 0d, den = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        num += Close[i + barsAgo] - Open[i + barsAgo];
+        den += High[i + barsAgo] - Low[i + barsAgo];
+      }
+      return den == 0d ? 0d : num / den;
+    }
+
+    private double ChandelierExitLong(int period, double mult = 3.0d, int barsAgo = 0)
+    {
+      if (period <= 0) period = 22;
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      int prevBarsAgo = Math.Min(barsAgo + 1, Math.Max(0, CurrentBar));
+      return MAX(High, period)[prevBarsAgo] - (mult * ATR(period)[safeBarsAgo]);
+    }
+
+    private double ChandelierExitShort(int period, double mult = 3.0d, int barsAgo = 0)
+    {
+      if (period <= 0) period = 22;
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      int prevBarsAgo = Math.Min(barsAgo + 1, Math.Max(0, CurrentBar));
+      return MIN(Low, period)[prevBarsAgo] + (mult * ATR(period)[safeBarsAgo]);
+    }
+
+    private double BollingerPctB(int period, double mult = 2.0d, int barsAgo = 0)
+    {
+      if (period <= 1) period = 20;
+      int safeBarsAgo = Math.Min(Math.Max(0, barsAgo), Math.Max(0, CurrentBar));
+      double upper = Bollinger(mult, period).Upper[safeBarsAgo];
+      double lower = Bollinger(mult, period).Lower[safeBarsAgo];
+      double band = upper - lower;
+      return band == 0d ? 0.5d : (Close[safeBarsAgo] - lower) / band;
+    }
+
+    private double BollingerBandwidth(int period, double mult = 2.0d, int barsAgo = 0)
+    {
+      if (period <= 1) period = 20;
+      int safeBarsAgo = Math.Min(Math.Max(0, barsAgo), Math.Max(0, CurrentBar));
+      double upper = Bollinger(mult, period).Upper[safeBarsAgo];
+      double middle = Bollinger(mult, period).Middle[safeBarsAgo];
+      double lower = Bollinger(mult, period).Lower[safeBarsAgo];
+      return middle == 0d ? 0d : ((upper - lower) / middle) * 100d;
+    }
+
+    private double ForceIndex(int period = 13, int barsAgo = 0)
+    {
+      if (period <= 0) period = 13;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + 1) return 0d;
+      double k = 2.0d / (period + 1.0d);
+      double fi = 0d;
+      int maxLookback = Math.Min(CurrentBar - barsAgo - 1, period * 2);
+      for (int i = maxLookback; i >= 0; i--)
+      {
+        double diff = Close[i + barsAgo] - Close[i + barsAgo + 1];
+        fi = (diff * k) + (fi * (1.0d - k));
+      }
+      return fi;
+    }
+
+    private double ElderRayBull(int period = 13, int barsAgo = 0)
+    {
+      if (period <= 0) period = 13;
+      int safeBarsAgo = Math.Min(Math.Max(0, barsAgo), Math.Max(0, CurrentBar));
+      return High[safeBarsAgo] - EMA(period)[safeBarsAgo];
+    }
+
+    private double ElderRayBear(int period = 13, int barsAgo = 0)
+    {
+      if (period <= 0) period = 13;
+      int safeBarsAgo = Math.Min(Math.Max(0, barsAgo), Math.Max(0, CurrentBar));
+      return Low[safeBarsAgo] - EMA(period)[safeBarsAgo];
+    }
+
+    private double ALMA(int period = 9, double offset = 0.85d, double sigma = 6.0d, int barsAgo = 0)
+    {
+      if (period <= 0) period = 9;
+      barsAgo = Math.Max(0, barsAgo);
+      int safeBarsAgo = Math.Min(barsAgo, Math.Max(0, CurrentBar));
+      if (CurrentBar < barsAgo + period) return Close[safeBarsAgo];
+      double m = offset * (period - 1);
+      double s = period / sigma;
+      double norm = 0d, sum = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        double diff = i - m;
+        double weight = Math.Exp(-(diff * diff) / (2d * s * s));
+        norm += weight;
+        sum += Close[i + barsAgo] * weight;
+      }
+      return norm == 0d ? Close[safeBarsAgo] : sum / norm;
+    }
+
+    private double DetrendedPriceOscillator(int period = 20, int barsAgo = 0)
+    {
+      if (period <= 1) return 0d;
+      barsAgo = Math.Max(0, barsAgo);
+      int shift = (period / 2) + 1;
+      if (CurrentBar < barsAgo + shift + period) return 0d;
+      double sum = 0d;
+      for (int i = 0; i < period; i++)
+        sum += Close[i + barsAgo + shift];
+      double sma = sum / period;
+      return Close[barsAgo] - sma;
+    }
+
+    private double DPO(int period = 20, int barsAgo = 0)
+    {
+      return DetrendedPriceOscillator(period, barsAgo);
+    }
+
+    private double SchaffTrendCycle(int cycle = 10, int fast = 23, int slow = 50, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + Math.Max(fast, slow) + 1) return 50d;
+      double macd = EMA(fast)[barsAgo] - EMA(slow)[barsAgo];
+      double macdPrev = EMA(fast)[barsAgo + 1] - EMA(slow)[barsAgo + 1];
+      return macd > macdPrev ? 75d : 25d;
+    }
+
+    private double WaveTrend(int chlen = 10, int avglen = 21, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + Math.Max(chlen, avglen)) return 0d;
+      double ap = (High[barsAgo] + Low[barsAgo] + Close[barsAgo]) / 3d;
+      double esa = EMA(chlen)[barsAgo];
+      double d = Math.Abs(ap - esa);
+      double ci = d == 0d ? 0d : (ap - esa) / (0.015d * d);
+      return ci > 0d ? 1d : 0d;
+    }
+
+    private double QStick(int period = 8, int barsAgo = 0)
+    {
+      if (period <= 0) period = 8;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double sum = 0d;
+      for (int i = 0; i < period; i++) sum += Close[i + barsAgo] - Open[i + barsAgo];
+      return sum / period;
+    }
+
+    private double DeMarker(int period = 14, int barsAgo = 0)
+    {
+      if (period <= 0) period = 14;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period + 1) return 0.5d;
+      double deMaxSum = 0d, deMinSum = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        double hDiff = High[i + barsAgo] - High[i + barsAgo + 1];
+        double lDiff = Low[i + barsAgo + 1] - Low[i + barsAgo];
+        if (hDiff > 0d) deMaxSum += hDiff;
+        if (lDiff > 0d) deMinSum += lDiff;
+      }
+      double total = deMaxSum + deMinSum;
+      return total == 0d ? 0.5d : deMaxSum / total;
+    }
+
+    private double KDJ(int period = 9, int barsAgo = 0)
+    {
+      if (period <= 0) period = 9;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period + 3) return 0d;
+      double k = Stochastics(3, period, 3).K[barsAgo];
+      double d = Stochastics(3, period, 3).D[barsAgo];
+      double j = (3d * k) - (2d * d);
+      return j > 50d ? 1d : 0d;
+    }
+
+    private double KlingerOscillator(int fast = 34, int slow = 55, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + Math.Max(fast, slow)) return 0d;
+      return EMA(fast)[barsAgo] - EMA(slow)[barsAgo];
+    }
+
+    private double KVO(int fast = 34, int slow = 55, int barsAgo = 0)
+    {
+      return KlingerOscillator(fast, slow, barsAgo);
+    }
+
+    private double ConnorsRSI(int rsiLen = 3, int streakLen = 2, int rankLen = 100, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + rsiLen + 2) return 50d;
+      double rsi = RSI(rsiLen, 3)[barsAgo];
+      double streak = Close[barsAgo] > Close[barsAgo + 1] ? 1d : (Close[barsAgo] < Close[barsAgo + 1] ? -1d : 0d);
+      double streakRsi = streak > 0d ? 70d : (streak < 0d ? 30d : 50d);
+      return (rsi + streakRsi) / 2d;
+    }
+
+    private double CoppockCurve(int r1 = 14, int r2 = 11, int wmaLen = 10, int barsAgo = 0)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + Math.Max(r1, r2) + 1) return 0d;
+      double roc1 = ROC(r1)[barsAgo];
+      double roc2 = ROC(r2)[barsAgo];
+      return (roc1 + roc2) / 2d;
+    }
+
+    private double CenterOfGravity(int period = 10, int barsAgo = 0)
+    {
+      if (period <= 0) period = 10;
+      barsAgo = Math.Max(0, barsAgo);
+      if (CurrentBar < barsAgo + period) return 0d;
+      double num = 0d, den = 0d;
+      for (int i = 0; i < period; i++)
+      {
+        double c = Close[i + barsAgo];
+        num += (i + 1) * c;
+        den += c;
+      }
+      return den == 0d ? 0d : -num / den;
+    }
+
+    private double COG(int period = 10, int barsAgo = 0)
+    {
+      return CenterOfGravity(period, barsAgo);
+    }
+
+    /// <summary>
+    /// Computes the 20-bar rolling population standard deviation of Close, matching StratGenTensorEngine.
+    /// </summary>
+    private double ComputeRollingStdDev20(int barsAgo)
+    {
+      barsAgo = Math.Max(0, barsAgo);
+      int available = Math.Min(20, CurrentBar - barsAgo + 1);
+      if (available < 2)
+        return 0d;
+
+      double mean = 0d;
+      for (int i = barsAgo; i < barsAgo + available; i++)
+        mean += Close[i];
+      mean /= available;
+
+      double variance = 0d;
+      for (int i = barsAgo; i < barsAgo + available; i++)
+      {
+        double d = Close[i] - mean;
+        variance += d * d;
+      }
+      return Math.Sqrt(variance / available);
+    }
+
+    /// <summary>
+    /// Provides a NinjaTrader-compatible indexer series for OrderFlowVWAP and its standard deviation bands,
+    /// computing StratGenTensorEngine's exact calendar-day cumulative TypicalPrice VWAP +/- N * StdDev20(Close).
+    /// </summary>
+    private sealed class StratGenOrderFlowVwapSeries
+    {
+      private readonly StratGenOrderFlowVwapWrapper _wrapper;
+      private readonly int _kind; // 0 = VWAP, +1..+3 = Upper1..3, -1..-3 = Lower1..3
+
+      public StratGenOrderFlowVwapSeries(StratGenOrderFlowVwapWrapper wrapper, int kind)
+      {
+        _wrapper = wrapper;
+        _kind = kind;
+      }
+
+      public double this[int barsAgo]
+      {
+        get
+        {
+          // StratGenTensorEngine.IsCurrentBarPivotOperand keeps VWAP and VWAPUpper/LowerStdDev comparisons
+          // anchored to current bar [0] even when compared against lagged price tokens (PrevLow1, PrevLow3, etc.).
+          return _wrapper.EvaluateBand(_kind, barsAgo);
+        }
+      }
+    }
+
+    /// <summary>
+    /// Wraps OrderFlowVWAP series accessors so exported NinjaScript rules match StratGenTensorEngine's
+    /// calendar-day cumulative VWAP and 20-bar rolling population StdDev(Close) across intraday and daily bars.
+    /// </summary>
+    private sealed class StratGenOrderFlowVwapWrapper
+    {
+      private readonly Strategy _owner;
+      private int _lastVwapBar = -1;
+      private DateTime _currentDay = DateTime.MinValue;
+      private double _cumPv;
+      private double _cumV;
+      private int _lastStdBar = -1;
+      private double _cachedStd20;
+
+      public readonly StratGenOrderFlowVwapSeries VWAP;
+      public readonly StratGenOrderFlowVwapSeries StdDev1Upper;
+      public readonly StratGenOrderFlowVwapSeries StdDev2Upper;
+      public readonly StratGenOrderFlowVwapSeries StdDev3Upper;
+      public readonly StratGenOrderFlowVwapSeries StdDev1Lower;
+      public readonly StratGenOrderFlowVwapSeries StdDev2Lower;
+      public readonly StratGenOrderFlowVwapSeries StdDev3Lower;
+
+      public StratGenOrderFlowVwapWrapper(Strategy owner)
+      {
+        _owner = owner;
+        VWAP = new StratGenOrderFlowVwapSeries(this, 0);
+        StdDev1Upper = new StratGenOrderFlowVwapSeries(this, 1);
+        StdDev2Upper = new StratGenOrderFlowVwapSeries(this, 2);
+        StdDev3Upper = new StratGenOrderFlowVwapSeries(this, 3);
+        StdDev1Lower = new StratGenOrderFlowVwapSeries(this, -1);
+        StdDev2Lower = new StratGenOrderFlowVwapSeries(this, -2);
+        StdDev3Lower = new StratGenOrderFlowVwapSeries(this, -3);
+      }
+
+      public double EvaluateBand(int kind, int barsAgo)
+      {
+        barsAgo = Math.Max(0, barsAgo);
+        if (_owner.CurrentBar < barsAgo)
+          return 0d;
+
+        double vwap0 = GetCurrentBarCalendarDayVwap();
+        if (kind == 0)
+          return vwap0;
+
+        double std0 = GetCurrentBarRollingStdDev20();
+        return vwap0 + (kind * std0);
+      }
+
+      private double GetCurrentBarCalendarDayVwap()
+      {
+        int curBar = _owner.CurrentBar;
+        if (curBar < 0)
+          return 0d;
+
+        DateTime today = _owner.Time[0].Date;
+        if (curBar == _lastVwapBar && today == _currentDay && _cumV > 0d)
+          return _cumPv / _cumV;
+
+        if (today == _currentDay && curBar > _lastVwapBar && _lastVwapBar >= 0)
+        {
+          int delta = curBar - _lastVwapBar;
+          for (int bAgo = delta - 1; bAgo >= 0; bAgo--)
+          {
+            double tp = (_owner.High[bAgo] + _owner.Low[bAgo] + _owner.Close[bAgo]) / 3.0d;
+            double v = Math.Max(1.0d, _owner.Volume[bAgo]);
+            _cumPv += tp * v;
+            _cumV += v;
+          }
+          _lastVwapBar = curBar;
+          return _cumV > 0d ? (_cumPv / _cumV) : 0d;
+        }
+
+        int startBarsAgo = 0;
+        while (startBarsAgo < curBar && _owner.Time[startBarsAgo + 1].Date == today)
+          startBarsAgo++;
+
+        _cumPv = 0d;
+        _cumV = 0d;
+        for (int bAgo = startBarsAgo; bAgo >= 0; bAgo--)
+        {
+          double tp = (_owner.High[bAgo] + _owner.Low[bAgo] + _owner.Close[bAgo]) / 3.0d;
+          double v = Math.Max(1.0d, _owner.Volume[bAgo]);
+          _cumPv += tp * v;
+          _cumV += v;
+        }
+
+        _currentDay = today;
+        _lastVwapBar = curBar;
+        return _cumV > 0d ? (_cumPv / _cumV) : 0d;
+      }
+
+      private double GetCurrentBarRollingStdDev20()
+      {
+        int curBar = _owner.CurrentBar;
+        if (curBar == _lastStdBar)
+          return _cachedStd20;
+
+        int avail = Math.Min(20, curBar + 1);
+        if (avail < 2)
+        {
+          _lastStdBar = curBar;
+          _cachedStd20 = 0d;
+          return 0d;
+        }
+
+        double mean = 0d;
+        for (int i = 0; i < avail; i++)
+          mean += _owner.Close[i];
+        mean /= avail;
+
+        double variance = 0d;
+        for (int i = 0; i < avail; i++)
+        {
+          double d = _owner.Close[i] - mean;
+          variance += d * d;
+        }
+
+        _cachedStd20 = Math.Sqrt(variance / avail);
+        _lastStdBar = curBar;
+        return _cachedStd20;
+      }
+    }
+
+    private StratGenOrderFlowVwapWrapper _stratGenOrderFlowVwap;
+
+    /// <summary>
+    /// Shadows Strategy.OrderFlowVWAP to provide automatic fallback to StratGen's rolling VWAP bands on daily/1440m bars.
+    /// </summary>
+    private new StratGenOrderFlowVwapWrapper OrderFlowVWAP(VWAPResolution resolution, TradingHours tradingHours, VWAPStandardDeviations numStdDev, double s1, double s2, double s3)
+    {
+      if (_stratGenOrderFlowVwap == null)
+        _stratGenOrderFlowVwap = new StratGenOrderFlowVwapWrapper(this);
+      return _stratGenOrderFlowVwap;
+    }
+  }
+}
