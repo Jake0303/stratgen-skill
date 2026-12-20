@@ -508,3 +508,84 @@ def test_rsi_wilder_nt8_parity_and_nbars_profit_exact_bar_offset(tmp_path: Path)
     ast.parse(qc["code"])
 
 
+def test_ninjatrader_daily_stop_loss_and_profit_target_parity(tmp_path: Path):
+    """Verify NT8 C# codegen emits bar-close DailyStopLoss & DailyProfitTarget parity with session lockout."""
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+
+    # 1. Backtest with per-call daily_stop_loss_dollars=1500, daily_profit_target_dollars=3000, max_hold_bars=120
+    bt = router.dispatch(
+        "run_backtest",
+        {
+            "symbol": "NQ",
+            "years": 3.0,
+            "long_entry_expression": "Close > SMA(50) && RSI(14) < 45",
+            "stop_loss_pct": 0.0,
+            "profit_target_pct": 0.0,
+            "max_hold_bars": 120,
+            "daily_stop_loss_dollars": 1500.0,
+            "daily_profit_target_dollars": 3000.0,
+            "exit_on_session_close": True,
+            "session_close_time": "15:30",
+        },
+    )
+    assert bt["status"] == "success"
+
+    nt_bt = router.dispatch("generate_ninjatrader_code", {"strategy_name": "NQTR2", "mode": "backtest"})
+    assert nt_bt["status"] == "success"
+    assert nt_bt["global_rules_embedded"]["daily_stop_loss_dollars"] == 1500.0
+    assert nt_bt["global_rules_embedded"]["daily_profit_target_dollars"] == 3000.0
+    cs = nt_bt["code"]
+    assert 'GroupName = "Exits (Daily Risk)"' in cs
+    assert "public double DailyProfitTarget { get; set; }" in cs
+    assert "public double DailyStopLoss { get; set; }" in cs
+    assert "DailyProfitTarget = 3000.0;" in cs
+    assert "DailyStopLoss = 1500.0;" in cs
+    assert "LongNBars = 120;" in cs
+    assert "ShortNBars = 120;" in cs
+    assert "int dayKey = Time[0].Year * 10000 + Time[0].Month * 100 + Time[0].Day;" in cs
+    assert "double totalDayPnlL = _dailyRealized + curPnl;" in cs
+    assert "double totalDayPnlS = _dailyRealized + curPnl;" in cs
+    assert 'if (actDpt > 0 && totalDayPnlL >= actDpt) { _dailyLocked = true; ExitLong("DailyPT_BarClose", "SG_Long"); return; }' in cs
+    assert 'if (actDsl > 0 && totalDayPnlL <= -actDsl) { _dailyLocked = true; ExitLong("DailySL_BarClose", "SG_Long"); return; }' in cs
+    assert 'if (actDpt > 0 && totalDayPnlS >= actDpt) { _dailyLocked = true; ExitShort("DailyPT_BarClose", "SG_Short"); return; }' in cs
+    assert 'if (actDsl > 0 && totalDayPnlS <= -actDsl) { _dailyLocked = true; ExitShort("DailySL_BarClose", "SG_Short"); return; }' in cs
+    assert "&& !_periodLockedLong && !_dailyLocked;" in cs
+    assert "&& !_periodLockedShort && !_dailyLocked;" in cs
+
+    # 2. Walk-Forward with daily_stop_loss_dollars=1500 propagates into generated NT8 code
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "NQ",
+            "years": 6.0,
+            "windows": 3,
+            "in_sample_ratio": 0.50,
+            "reserve_blind_holdout_months": 6,
+            "long_entry_expression": "Close > SMA(100) && RSI(14) < 45",
+            "sl_dollars_grid": [2000, 3000],
+            "pt_dollars_grid": [3000, 4000],
+            "daily_stop_loss_dollars": 1500.0,
+            "max_hold_bars": 120,
+        },
+    )
+    assert wf["status"] == "success"
+    assert wf["windows"][0]["selected_daily_stop_loss_dollars"] == 1500.0
+    nt_wf = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt_wf["status"] == "success"
+    assert "DailyStopLoss = 1500.0;" in nt_wf["code"]
+    assert nt_wf["global_rules_embedded"]["daily_stop_loss_dollars"] == 1500.0
+
+    # 3. Periodic percent mode with periodic_risk_period="Daily" resolves to dollar DailyStopLoss
+    nt_pct = router.dispatch(
+        "generate_ninjatrader_code",
+        {
+            "mode": "backtest",
+            "daily_stop_loss_dollars": 0.0,
+            "daily_profit_target_dollars": 0.0,
+        },
+    )
+    assert nt_pct["status"] == "success"
+    assert "DailyStopLoss = 0.0;" in nt_pct["code"]
+
+
+

@@ -404,7 +404,25 @@ class StratGenRouter:
         res["params"] = {
             "stop_loss_pct": trial_cfg.stop_loss_pct,
             "profit_target_pct": trial_cfg.profit_target_pct,
+            "stop_loss_dollars": trial_cfg.stop_loss_dollars,
+            "profit_target_dollars": trial_cfg.profit_target_dollars,
             "trailing_stop_pct": trial_cfg.trailing_stop_pct,
+            "trailing_stop_dollars": trial_cfg.trailing_stop_dollars,
+            "max_hold_bars": trial_cfg.max_hold_bars,
+            "max_hold_bars_in_profit": trial_cfg.max_hold_bars_in_profit,
+            "monthly_profit_target_dollars": trial_cfg.monthly_profit_target_dollars,
+            "monthly_stop_loss_dollars": trial_cfg.monthly_stop_loss_dollars,
+            "daily_profit_target_dollars": trial_cfg.daily_profit_target_dollars,
+            "daily_stop_loss_dollars": trial_cfg.daily_stop_loss_dollars,
+            "weekly_profit_target_dollars": trial_cfg.weekly_profit_target_dollars,
+            "weekly_stop_loss_dollars": trial_cfg.weekly_stop_loss_dollars,
+            "periodic_profit_target_pct": trial_cfg.periodic_profit_target_pct,
+            "periodic_stop_loss_pct": trial_cfg.periodic_stop_loss_pct,
+            "periodic_risk_period": trial_cfg.periodic_risk_period,
+            "slippage_ticks": trial_cfg.slippage_ticks,
+            "round_trip_commission": trial_cfg.round_trip_commission,
+            "contracts": trial_cfg.contracts,
+            "principal_account_size": trial_cfg.principal_account_size,
         }
         self.last_backtest = res
         return {
@@ -692,6 +710,13 @@ class StratGenRouter:
             "max_hold_bars_in_profit",
             "monthly_profit_target_dollars",
             "monthly_stop_loss_dollars",
+            "daily_profit_target_dollars",
+            "daily_stop_loss_dollars",
+            "weekly_profit_target_dollars",
+            "weekly_stop_loss_dollars",
+            "periodic_profit_target_pct",
+            "periodic_stop_loss_pct",
+            "periodic_risk_period",
             "principal_account_size",
             "contracts",
             "max_dd_dollars",
@@ -908,6 +933,13 @@ class StratGenRouter:
             "max_hold_bars_in_profit",
             "monthly_profit_target_dollars",
             "monthly_stop_loss_dollars",
+            "daily_profit_target_dollars",
+            "daily_stop_loss_dollars",
+            "weekly_profit_target_dollars",
+            "weekly_stop_loss_dollars",
+            "periodic_profit_target_pct",
+            "periodic_stop_loss_pct",
+            "periodic_risk_period",
             "principal_account_size",
             "contracts",
             "max_dd_dollars",
@@ -1069,6 +1101,13 @@ class StratGenRouter:
             "max_hold_bars_in_profit",
             "monthly_stop_loss_dollars",
             "monthly_profit_target_dollars",
+            "daily_stop_loss_dollars",
+            "daily_profit_target_dollars",
+            "weekly_stop_loss_dollars",
+            "weekly_profit_target_dollars",
+            "periodic_profit_target_pct",
+            "periodic_stop_loss_pct",
+            "periodic_risk_period",
             "max_dd_dollars",
             "principal_account_size",
             "contracts",
@@ -1413,6 +1452,10 @@ class StratGenRouter:
                 locked_cfg.monthly_stop_loss_dollars = locked_params.get("monthly_stop_loss_dollars")
             if locked_params.get("monthly_profit_target_dollars") is not None:
                 locked_cfg.monthly_profit_target_dollars = locked_params.get("monthly_profit_target_dollars")
+            if locked_params.get("daily_stop_loss_dollars") is not None:
+                locked_cfg.daily_stop_loss_dollars = locked_params.get("daily_stop_loss_dollars")
+            if locked_params.get("daily_profit_target_dollars") is not None:
+                locked_cfg.daily_profit_target_dollars = locked_params.get("daily_profit_target_dollars")
             if locked_params.get("max_hold_bars") is not None:
                 locked_cfg.max_hold_bars = locked_params.get("max_hold_bars")
             if locked_params.get("max_hold_bars_in_profit") is not None:
@@ -1682,19 +1725,67 @@ class StratGenRouter:
     def _tool_generate_ninjatrader_code(self, args: Dict[str, Any]) -> Dict[str, Any]:
         name, sym, tf, rules, mode, wf_win, wf_l, wf_s = self._resolve_export_context(args)
         export_cfg = deepcopy(self.settings)
-        src = self.last_walkforward or self.last_backtest
-        if src and isinstance(src.get("locked_final_params"), dict):
-            lfp = src["locked_final_params"]
-            if lfp.get("trailing_stop_dollars") is not None:
-                export_cfg.trailing_stop_dollars = float(lfp["trailing_stop_dollars"])
-            if lfp.get("trailing_stop_pct") is not None:
-                export_cfg.trailing_stop_pct = float(lfp["trailing_stop_pct"])
+        src = (
+            self.last_backtest
+            if (mode == "backtest" and self.last_backtest is not None)
+            else (self.last_walkforward or self.last_backtest)
+        )
+        src_params = None
+        if src:
+            if isinstance(src.get("locked_final_params"), dict):
+                src_params = src["locked_final_params"]
+            elif isinstance(src.get("params"), dict):
+                src_params = src["params"]
+        if src_params:
+            for k in (
+                "stop_loss_pct",
+                "profit_target_pct",
+                "stop_loss_dollars",
+                "profit_target_dollars",
+                "trailing_stop_pct",
+                "trailing_stop_dollars",
+                "max_hold_bars",
+                "max_hold_bars_in_profit",
+                "monthly_stop_loss_dollars",
+                "monthly_profit_target_dollars",
+                "daily_stop_loss_dollars",
+                "daily_profit_target_dollars",
+                "weekly_stop_loss_dollars",
+                "weekly_profit_target_dollars",
+                "periodic_profit_target_pct",
+                "periodic_stop_loss_pct",
+                "periodic_risk_period",
+                "slippage_ticks",
+                "round_trip_commission",
+                "contracts",
+                "principal_account_size",
+            ):
+                if k in src_params and src_params[k] is not None:
+                    setattr(export_cfg, k, src_params[k])
         if src and isinstance(src.get("global_rules_applied"), dict):
             gr = src["global_rules_applied"]
             if gr.get("exit_on_session_close") is not None:
                 export_cfg.exit_on_session_close = bool(gr["exit_on_session_close"])
             if gr.get("session_close_time"):
                 export_cfg.session_close_time = str(gr["session_close_time"])
+        for k in (
+            "daily_stop_loss_dollars",
+            "daily_profit_target_dollars",
+            "monthly_stop_loss_dollars",
+            "monthly_profit_target_dollars",
+            "max_hold_bars",
+            "max_hold_bars_in_profit",
+            "stop_loss_dollars",
+            "profit_target_dollars",
+            "stop_loss_pct",
+            "profit_target_pct",
+            "trailing_stop_dollars",
+            "trailing_stop_pct",
+            "exit_on_session_close",
+            "session_close_time",
+        ):
+            if k in args and args[k] is not None:
+                setattr(export_cfg, k, args[k])
         out = generate_ninjatrader8_code(
             name,
             sym,

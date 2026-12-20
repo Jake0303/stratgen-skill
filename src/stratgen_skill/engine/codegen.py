@@ -660,6 +660,21 @@ def generate_ninjatrader8_code(
     pt_usd = float(settings.profit_target_dollars or 0.0)
     mpt_usd = float(settings.monthly_profit_target_dollars or 0.0)
     msl_usd = float(settings.monthly_stop_loss_dollars or 0.0)
+    dpt_usd = float(getattr(settings, "daily_profit_target_dollars", None) or 0.0)
+    dsl_usd = float(getattr(settings, "daily_stop_loss_dollars", None) or 0.0)
+    per_period = str(getattr(settings, "periodic_risk_period", "Monthly") or "Monthly").strip().lower()
+    per_pt_pct = float(getattr(settings, "periodic_profit_target_pct", None) or 0.0)
+    per_sl_pct = float(getattr(settings, "periodic_stop_loss_pct", None) or 0.0)
+    if per_period == "daily":
+        if dpt_usd <= 0.0 and per_pt_pct > 0.0:
+            dpt_usd = float(settings.principal_account_size) * (abs(per_pt_pct) / 100.0)
+        if dsl_usd <= 0.0 and per_sl_pct > 0.0:
+            dsl_usd = float(settings.principal_account_size) * (abs(per_sl_pct) / 100.0)
+    elif per_period == "monthly":
+        if mpt_usd <= 0.0 and per_pt_pct > 0.0:
+            mpt_usd = float(settings.principal_account_size) * (abs(per_pt_pct) / 100.0)
+        if msl_usd <= 0.0 and per_sl_pct > 0.0:
+            msl_usd = float(settings.principal_account_size) * (abs(per_sl_pct) / 100.0)
     trail_pct = float(settings.trailing_stop_pct or 0.0)
     trail_usd = float(settings.trailing_stop_dollars or 0.0)
     nbars = int(settings.max_hold_bars or 0)
@@ -878,6 +893,8 @@ def generate_ninjatrader8_code(
     wf_config_block = "\n".join(cfg_lines)
     long_switch_block = "\n".join(long_switch_cases)
     short_switch_block = "\n".join(short_switch_cases)
+    final_dpt = float((wins[-1].get("selected_daily_profit_target_dollars") if wins else None) or dpt_usd)
+    final_dsl = float((wins[-1].get("selected_daily_stop_loss_dollars") if wins else None) or dsl_usd)
 
     # Exact bar-by-bar parity series for ZLEMA (floor lag), SuperTrend (recursive Wilder ATR), and PSAR
     has_parity_zlema = bool(nt.nt_zlema_series)
@@ -1130,6 +1147,10 @@ namespace NinjaTrader.NinjaScript.Strategies
     private double _periodRealizedLong;
     private double _periodRealizedShort;
     private double _lastCumProfit;
+    private bool _dailyLocked;
+    private int _lastDayKey;
+    private double _dailyRealized;
+    private double _lastDailyCumProfit;
     private double _peakFavPrice;
     private int _entryBarIndex = -1;
     private DateTime _oosStartDateL = DateTime.MinValue;
@@ -1198,6 +1219,14 @@ namespace NinjaTrader.NinjaScript.Strategies
     [Display(Name = "Short Monthly Stop Loss", GroupName = "Exits (Short)", Order = 26)]
     public double ShortMonthStopLoss {{ get; set; }}
 
+    // Optimizable Daily Risk inputs (exact StratGen bar-close Daily PT/SL & session lockout)
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Daily Profit Target ($)", GroupName = "Exits (Daily Risk)", Order = 30)]
+    public double DailyProfitTarget {{ get; set; }}
+    [Range(0, double.MaxValue), NinjaScriptProperty]
+    [Display(Name = "Daily Stop Loss ($)", GroupName = "Exits (Daily Risk)", Order = 31)]
+    public double DailyStopLoss {{ get; set; }}
+
     protected override void OnStateChange()
     {{
       if (State == State.SetDefaults)
@@ -1230,12 +1259,18 @@ namespace NinjaTrader.NinjaScript.Strategies
         ShortNBarsProfit = {final_nbp_s};
         ShortMonthProfitTarget = {final_mpt_s};
         ShortMonthStopLoss = {final_msl_s};
+        DailyProfitTarget = {final_dpt};
+        DailyStopLoss = {final_dsl};
         _periodLockedLong = false;
         _periodLockedShort = false;
         lastMonthKey = 0;
         _periodRealizedLong = 0.0;
         _periodRealizedShort = 0.0;
         _lastCumProfit = 0.0;
+        _dailyLocked = false;
+        _lastDayKey = 0;
+        _dailyRealized = 0.0;
+        _lastDailyCumProfit = 0.0;
       }}
       else if (State == State.Configure)
       {{
@@ -1398,6 +1433,23 @@ namespace NinjaTrader.NinjaScript.Strategies
         _lastCumProfit = curCum;
       }}
 
+      // Daily PnL tracking & lockout reset (exact StratGen bar-close Daily Risk parity)
+      int dayKey = Time[0].Year * 10000 + Time[0].Month * 100 + Time[0].Day;
+      if (dayKey != _lastDayKey)
+      {{
+        _lastDayKey = dayKey;
+        _dailyLocked = false;
+        _dailyRealized = 0.0;
+        _lastDailyCumProfit = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+      }}
+      double curDailyCum = SystemPerformance.AllTrades.TradesPerformance.Currency.CumProfit;
+      double deltaDailyRealized = curDailyCum - _lastDailyCumProfit;
+      if (Math.Abs(deltaDailyRealized) > 1e-9)
+      {{
+        _dailyRealized += deltaDailyRealized;
+        _lastDailyCumProfit = curDailyCum;
+      }}
+
       DateTime d = Time[0].Date;
       int barYmd = d.Year * 10000 + d.Month * 100 + d.Day;
       bool useLiveOverride = !UseWalkForwardSchedule || (OverrideAfterDate > 0 && barYmd >= OverrideAfterDate);
@@ -1451,6 +1503,11 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (actMslS > 0 && _periodRealizedShort <= -actMslS) _periodLockedShort = true;
       }}
 
+      double actDpt = DailyProfitTarget;
+      double actDsl = DailyStopLoss;
+      if (actDpt > 0 && _dailyRealized >= actDpt) _dailyLocked = true;
+      if (actDsl > 0 && _dailyRealized <= -actDsl) _dailyLocked = true;
+
       bool longEntrySignal = false, longExitSignal = false;
       bool shortEntrySignal = false, shortExitSignal = false;
 
@@ -1479,11 +1536,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (Close[0] > _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Close[0] - Position.AveragePrice) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double totalDayPnlL = _dailyRealized + curPnl;
         double totalMonthPnlL = (sharePeriodicRiskAcrossSides ? (_periodRealizedLong + _periodRealizedShort) : _periodRealizedLong) + curPnl;
         double trailDd = useCurrency
           ? (_peakFavPrice > 0 ? (_peakFavPrice - Close[0]) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity) : 0.0)
           : (_peakFavPrice > 0 ? (_peakFavPrice - Close[0]) / _peakFavPrice * 100.0 : 0.0);
         int barsHeld = _entryBarIndex >= 0 ? (CurrentBar - _entryBarIndex) : 0;
+        if (actDpt > 0 && totalDayPnlL >= actDpt) {{ _dailyLocked = true; ExitLong("DailyPT_BarClose", "SG_Long"); return; }}
+        if (actDsl > 0 && totalDayPnlL <= -actDsl) {{ _dailyLocked = true; ExitLong("DailySL_BarClose", "SG_Long"); return; }}
         if (actMptL > 0 && totalMonthPnlL >= actMptL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlyPT_BarClose", "SG_Long"); return; }}
         if (actMslL > 0 && totalMonthPnlL <= -actMslL) {{ _periodLockedLong = true; if (sharePeriodicRiskAcrossSides) _periodLockedShort = true; ExitLong("MonthlySL_BarClose", "SG_Long"); return; }}
         if (actSlL > 0 && (useCurrency ? curPnl <= -actSlL : pct <= -actSlL)) {{ ExitLong("SL_BarClose", "SG_Long"); return; }}
@@ -1499,11 +1559,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         if (Close[0] < _peakFavPrice) _peakFavPrice = Close[0];
         double pct = (Position.AveragePrice - Close[0]) / Position.AveragePrice * 100.0;
         double curPnl = Position.GetUnrealizedProfitLoss(PerformanceUnit.Currency, Close[0]);
+        double totalDayPnlS = _dailyRealized + curPnl;
         double totalMonthPnlS = (sharePeriodicRiskAcrossSides ? (_periodRealizedLong + _periodRealizedShort) : _periodRealizedShort) + curPnl;
         double trailDd = useCurrency
           ? (_peakFavPrice > 0 ? (Close[0] - _peakFavPrice) * Instrument.MasterInstrument.PointValue * Math.Abs(Position.Quantity) : 0.0)
           : (_peakFavPrice > 0 ? (Close[0] - _peakFavPrice) / _peakFavPrice * 100.0 : 0.0);
         int barsHeld = _entryBarIndex >= 0 ? (CurrentBar - _entryBarIndex) : 0;
+        if (actDpt > 0 && totalDayPnlS >= actDpt) {{ _dailyLocked = true; ExitShort("DailyPT_BarClose", "SG_Short"); return; }}
+        if (actDsl > 0 && totalDayPnlS <= -actDsl) {{ _dailyLocked = true; ExitShort("DailySL_BarClose", "SG_Short"); return; }}
         if (actMptS > 0 && totalMonthPnlS >= actMptS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlyPT_BarClose", "SG_Short"); return; }}
         if (actMslS > 0 && totalMonthPnlS <= -actMslS) {{ _periodLockedShort = true; if (sharePeriodicRiskAcrossSides) _periodLockedLong = true; ExitShort("MonthlySL_BarClose", "SG_Short"); return; }}
         if (actSlS > 0 && (useCurrency ? curPnl <= -actSlS : pct <= -actSlS)) {{ ExitShort("SL_BarClose", "SG_Short"); return; }}
@@ -1515,8 +1578,8 @@ namespace NinjaTrader.NinjaScript.Strategies
         return;
       }}
 
-      bool canEnterLong = (useLiveOverride || (_activeLong >= 0 && d >= _oosStartDateL)) && !_periodLockedLong;
-      bool canEnterShort = (useLiveOverride || (_activeShort >= 0 && d >= _oosStartDateS)) && !_periodLockedShort;
+      bool canEnterLong = (useLiveOverride || (_activeLong >= 0 && d >= _oosStartDateL)) && !_periodLockedLong && !_dailyLocked;
+      bool canEnterShort = (useLiveOverride || (_activeShort >= 0 && d >= _oosStartDateS)) && !_periodLockedShort && !_dailyLocked;
 
       if (Position.MarketPosition == MarketPosition.Flat)
       {{
@@ -1550,6 +1613,8 @@ namespace NinjaTrader.NinjaScript.Strategies
             "boundary_mode": "HalfOpen",
             "exit_on_session_close": exit_sess,
             "session_close_time": sc_str if exit_sess else None,
+            "daily_profit_target_dollars": final_dpt,
+            "daily_stop_loss_dollars": final_dsl,
         },
         "code": code,
     }
