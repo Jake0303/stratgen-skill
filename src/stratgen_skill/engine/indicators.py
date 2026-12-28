@@ -51,6 +51,12 @@ __all__ = [
     "hurst_exponent",
     "gap_up",
     "gap_down",
+    "prev_day_close",
+    "day_open",
+    "session_gap_pct",
+    "gap_from_prev_day_pct",
+    "day_gap_down",
+    "day_gap_up",
     "consecutive_higher_closes",
     "consecutive_lower_closes",
     "bar_range_percent",
@@ -149,6 +155,12 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
     "PriceActionAndPatterns": [
         {"name": "GapUp", "params": ["pct"], "default": [0.5], "description": "Opening gap up >= pct% vs prior Close (returns 1.0/0.0)"},
         {"name": "GapDown", "params": ["pct"], "default": [0.5], "description": "Opening gap down >= pct% vs prior Close (returns 1.0/0.0)"},
+        {"name": "PrevDayClose", "params": [], "default": [], "description": "Previous trading day's final bar Close (strictly causal on date change)"},
+        {"name": "DayOpen", "params": [], "default": [], "description": "Current trading day's first bar Open (strictly causal on date change)"},
+        {"name": "SessionGapPct", "params": [], "default": [], "description": "Session opening gap %: ((DayOpen - PrevDayClose) / PrevDayClose) * 100.0"},
+        {"name": "GapFromPrevDayPct", "params": [], "default": [], "description": "Current bar % change vs prior day's Close: ((Close - PrevDayClose) / PrevDayClose) * 100.0"},
+        {"name": "DayGapDown", "params": ["pct"], "default": [0.25], "description": "Session gap down <= -abs(pct)% vs prior day's final Close (returns 1.0/0.0)"},
+        {"name": "DayGapUp", "params": ["pct"], "default": [0.25], "description": "Session gap up >= abs(pct)% vs prior day's final Close (returns 1.0/0.0)"},
         {"name": "ConsecutiveHigherCloses", "params": ["bars"], "default": [3], "description": "N consecutive higher closes (returns 1.0/0.0)"},
         {"name": "ConsecutiveLowerCloses", "params": ["bars"], "default": [3], "description": "N consecutive lower closes (returns 1.0/0.0)"},
         {"name": "BarRangePercent", "params": [], "default": [], "description": "Bar range as % of Open: ((High - Low) / Open) * 100"},
@@ -199,6 +211,8 @@ SIGNAL_CATALOG: Dict[str, List[Dict[str, Any]]] = {
         {"name": "Month", "params": [], "default": [], "description": "Calendar month (January=1 .. December=12)"},
         {"name": "Quarter", "params": [], "default": [], "description": "Calendar quarter (1..4)"},
         {"name": "Hour", "params": [], "default": [], "description": "Bar hour of day (0..23)"},
+        {"name": "Minute", "params": [], "default": [], "description": "Bar minute of hour (0..59)"},
+        {"name": "TimeHHMM", "params": [], "default": [], "description": "Bar time encoded as HHMM integer (e.g. 945 for 09:45)"},
         {"name": "IsOPEXReport", "params": [], "default": [], "description": "Monthly options expiration Friday flag (1.0/0.0)"},
         {"name": "IsJobs", "params": [], "default": [], "description": "US Non-Farm Payrolls Friday flag (1.0/0.0)"},
         {"name": "IsOilEIACrudeReport", "params": [], "default": [], "description": "EIA Crude Oil Inventory report day flag (1.0/0.0)"},
@@ -786,6 +800,66 @@ def gap_down(open_a: np.ndarray, close_a: np.ndarray, pct: float = 0.5) -> np.nd
     return out
 
 
+def prev_day_close(dates: pd.Series, close_a: np.ndarray) -> np.ndarray:
+    """Previous trading day's final bar Close, computed strictly causally on calendar date change."""
+    c = np.asarray(close_a, dtype=np.float64)
+    n = len(c)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if n <= 1:
+        return out
+    day_keys = pd.to_datetime(dates).to_numpy(dtype="datetime64[D]").view(np.int64)
+    new_day = np.zeros(n, dtype=bool)
+    new_day[1:] = day_keys[1:] != day_keys[:-1]
+    prev_close_idx = np.maximum.accumulate(np.where(new_day, np.arange(n, dtype=np.int64), 0))
+    has_prev = prev_close_idx > 0
+    out[has_prev] = c[prev_close_idx[has_prev] - 1]
+    return out
+
+
+def day_open(dates: pd.Series, open_a: np.ndarray) -> np.ndarray:
+    """Current trading day's first bar Open, computed strictly causally on calendar date change."""
+    o = np.asarray(open_a, dtype=np.float64)
+    n = len(o)
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    day_keys = pd.to_datetime(dates).to_numpy(dtype="datetime64[D]").view(np.int64)
+    new_day = np.zeros(n, dtype=bool)
+    if n > 1:
+        new_day[1:] = day_keys[1:] != day_keys[:-1]
+    day_start_idx = np.maximum.accumulate(np.where(new_day, np.arange(n, dtype=np.int64), 0))
+    return o[day_start_idx].astype(np.float64, copy=True)
+
+
+def session_gap_pct(dates: pd.Series, open_a: np.ndarray, close_a: np.ndarray) -> np.ndarray:
+    """Session opening gap %: ((DayOpen - PrevDayClose) / PrevDayClose) * 100.0, 0.0 when no prior day."""
+    pdc = prev_day_close(dates, close_a)
+    do = day_open(dates, open_a)
+    valid = np.isfinite(pdc) & (np.abs(pdc) > 1e-12)
+    return np.where(valid, ((do - pdc) / np.where(valid, pdc, 1.0)) * 100.0, 0.0)
+
+
+def gap_from_prev_day_pct(dates: pd.Series, close_a: np.ndarray) -> np.ndarray:
+    """Current bar % change vs previous trading day's final Close: ((Close - PrevDayClose) / PrevDayClose) * 100.0, 0.0 when no prior day."""
+    c = np.asarray(close_a, dtype=np.float64)
+    pdc = prev_day_close(dates, c)
+    valid = np.isfinite(pdc) & (np.abs(pdc) > 1e-12)
+    return np.where(valid, ((c - pdc) / np.where(valid, pdc, 1.0)) * 100.0, 0.0)
+
+
+def day_gap_down(dates: pd.Series, open_a: np.ndarray, close_a: np.ndarray, pct: float = 0.25) -> np.ndarray:
+    """Session gap down flag: 1.0 if SessionGapPct <= -abs(pct) else 0.0."""
+    gap = session_gap_pct(dates, open_a, close_a)
+    thresh = abs(float(pct))
+    return np.where(gap <= -thresh, 1.0, 0.0)
+
+
+def day_gap_up(dates: pd.Series, open_a: np.ndarray, close_a: np.ndarray, pct: float = 0.25) -> np.ndarray:
+    """Session gap up flag: 1.0 if SessionGapPct >= abs(pct) else 0.0."""
+    gap = session_gap_pct(dates, open_a, close_a)
+    thresh = abs(float(pct))
+    return np.where(gap >= thresh, 1.0, 0.0)
+
+
 def consecutive_higher_closes(close_a: np.ndarray, bars: int = 3) -> np.ndarray:
     """StratGenV3 Desktop ConsecutiveHigherCloses(N) (returns 1.0/0.0)."""
     c = np.asarray(close_a, dtype=np.float64)
@@ -1275,6 +1349,7 @@ def mirror_rule_to_short(expr: Optional[str], preserve_price_source: bool = Fals
         ("R1", "S1"),
         ("R2", "S2"),
         ("GapUp", "GapDown"),
+        ("DayGapUp", "DayGapDown"),
         ("ConsecutiveHigherCloses", "ConsecutiveLowerCloses"),
         ("BullishBodyPercent", "BearishBodyPercent"),
         ("UpperWickPercent", "LowerWickPercent"),
@@ -1601,6 +1676,14 @@ def evaluate_rule(
         "GAPUP": lambda pct=0.5: gap_up(open_a, close_a, pct),
         "GapDown": lambda pct=0.5: gap_down(open_a, close_a, pct),
         "GAPDOWN": lambda pct=0.5: gap_down(open_a, close_a, pct),
+        "PrevDayClose": prev_day_close(dates_s, close_a),
+        "DayOpen": day_open(dates_s, open_a),
+        "SessionGapPct": session_gap_pct(dates_s, open_a, close_a),
+        "GapFromPrevDayPct": gap_from_prev_day_pct(dates_s, close_a),
+        "DayGapDown": lambda pct=0.25: day_gap_down(dates_s, open_a, close_a, pct),
+        "DAYGAPDOWN": lambda pct=0.25: day_gap_down(dates_s, open_a, close_a, pct),
+        "DayGapUp": lambda pct=0.25: day_gap_up(dates_s, open_a, close_a, pct),
+        "DAYGAPUP": lambda pct=0.25: day_gap_up(dates_s, open_a, close_a, pct),
         "ConsecutiveHigherCloses": lambda bars=3: consecutive_higher_closes(close_a, bars),
         "ConsecutiveLowerCloses": lambda bars=3: consecutive_lower_closes(close_a, bars),
         # Bar Geometry & OHLC4
@@ -1669,6 +1752,8 @@ def evaluate_rule(
         "December": 12.0,
         "Quarter": dt_s.dt.quarter.to_numpy(dtype=np.float64),
         "Hour": dt_s.dt.hour.to_numpy(dtype=np.float64),
+        "Minute": dt_s.dt.minute.to_numpy(dtype=np.float64),
+        "TimeHHMM": (dt_s.dt.hour * 100 + dt_s.dt.minute).to_numpy(dtype=np.float64),
         "IsOPEXReport": lambda: macro_event_flag(dates_s, "IsOPEXReport"),
         "IsJobs": lambda: macro_event_flag(dates_s, "IsJobs"),
         "IsOilEIACrudeReport": lambda: macro_event_flag(dates_s, "IsOilEIACrudeReport"),

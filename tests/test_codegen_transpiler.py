@@ -588,4 +588,130 @@ def test_ninjatrader_daily_stop_loss_and_profit_target_parity(tmp_path: Path):
     assert "DailyStopLoss = 0.0;" in nt_pct["code"]
 
 
+def test_time_hhmm_and_prior_day_gap_signals_nt8_parity():
+    """Verify exact 09:45 EST time (TimeHHMM, Hour, Minute) and prior-day gap
+    (PrevDayClose, DayOpen, SessionGapPct, GapFromPrevDayPct, DayGapDown, DayGapUp)
+    signals in Python and 1-for-1 NinjaTrader 8 C# parity."""
+    import numpy as np
+    import pandas as pd
+    from stratgen_skill.config import StratGenSettings
+    from stratgen_skill.engine.codegen import generate_ninjatrader8_code
+    from stratgen_skill.engine.indicators import (
+        day_gap_down,
+        day_gap_up,
+        day_open,
+        evaluate_rule,
+        gap_from_prev_day_pct,
+        mirror_rule_to_short,
+        prev_day_close,
+        session_gap_pct,
+    )
+
+    df = pd.DataFrame(
+        {
+            "Date": pd.to_datetime(
+                [
+                    "2025-01-02 09:30:00",
+                    "2025-01-02 09:45:00",
+                    "2025-01-02 15:45:00",
+                    "2025-01-03 09:30:00",
+                    "2025-01-03 09:45:00",
+                    "2025-01-03 15:45:00",
+                    "2025-01-06 09:30:00",
+                    "2025-01-06 09:45:00",
+                ]
+            ),
+            "Open": [100.0, 101.0, 102.0, 99.0, 99.5, 100.5, 102.0, 102.5],
+            "High": [101.5, 102.0, 103.0, 99.8, 100.2, 101.2, 102.8, 103.0],
+            "Low": [99.5, 100.5, 101.5, 98.5, 99.0, 100.0, 101.5, 102.0],
+            "Close": [101.0, 101.5, 100.0, 99.4, 99.2, 100.0, 102.2, 102.8],
+            "Volume": [1000.0] * 8,
+        }
+    )
+
+    pdc = prev_day_close(df["Date"], df["Close"].to_numpy())
+    do = day_open(df["Date"], df["Open"].to_numpy())
+    sgap = session_gap_pct(df["Date"], df["Open"].to_numpy(), df["Close"].to_numpy())
+    cgap = gap_from_prev_day_pct(df["Date"], df["Close"].to_numpy())
+    gdn = day_gap_down(df["Date"], df["Open"].to_numpy(), df["Close"].to_numpy(), 0.5)
+    gup = day_gap_up(df["Date"], df["Open"].to_numpy(), df["Close"].to_numpy(), 0.5)
+
+    # Day 0: no prior day -> PrevDayClose is NaN, gaps are 0.0
+    assert np.all(np.isnan(pdc[:3]))
+    assert np.allclose(do[:3], 100.0)
+    assert np.allclose(sgap[:3], 0.0)
+    assert np.allclose(cgap[:3], 0.0)
+    assert np.allclose(gdn[:3], 0.0)
+    assert np.allclose(gup[:3], 0.0)
+
+    # Day 1 (2025-01-03): PrevDayClose=100.0, DayOpen=99.0 -> SessionGapPct = -1.0%
+    assert np.allclose(pdc[3:6], 100.0)
+    assert np.allclose(do[3:6], 99.0)
+    assert np.allclose(sgap[3:6], -1.0)
+    assert np.isclose(cgap[4], -0.8)
+    assert np.allclose(gdn[3:6], 1.0)
+    assert np.allclose(gup[3:6], 0.0)
+
+    # Day 2 (2025-01-06): PrevDayClose=100.0, DayOpen=102.0 -> SessionGapPct = +2.0%
+    assert np.allclose(pdc[6:], 100.0)
+    assert np.allclose(do[6:], 102.0)
+    assert np.allclose(sgap[6:], 2.0)
+    assert np.isclose(cgap[7], 2.8)
+    assert np.allclose(gdn[6:], 0.0)
+    assert np.allclose(gup[6:], 1.0)
+
+    # Exact 09:45 EST rule evaluation
+    long_mask = evaluate_rule(
+        df,
+        "TimeHHMM == 945 && Hour == 9 && Minute == 45 && DayGapDown(0.5) == 1 && SessionGapPct <= -0.5 && GapFromPrevDayPct < 0 && Close < PrevDayClose && Close > DayOpen",
+    )
+    assert long_mask.tolist() == [False, False, False, False, True, False, False, False]
+
+    short_mask = evaluate_rule(
+        df,
+        "TimeHHMM == 945 && DayGapUp(0.5) == 1 && SessionGapPct >= 0.5 && GapFromPrevDayPct > 0 && Close > PrevDayClose && Close > DayOpen",
+    )
+    assert short_mask.tolist() == [False, False, False, False, False, False, False, True]
+
+    # Auto-mirror support
+    assert "DayGapDown" in mirror_rule_to_short("DayGapUp(0.5) == 1")
+    assert "DayGapUp" in mirror_rule_to_short("DayGapDown(0.5) == 1")
+
+    # Transpiler & NinjaTrader 8 C# parity
+    expr = "TimeHHMM == 945 && Hour == 9 && Minute == 45 && DayGapDown(0.25) == 1 && SessionGapPct <= -0.25 && GapFromPrevDayPct < 0 && Close < PrevDayClose && Close < DayOpen"
+    nt_expr = transpile_rule_for_platform(expr, "ninjatrader")
+    assert "(Time[0].Hour * 100 + Time[0].Minute)" in nt_expr
+    assert "Time[0].Hour" in nt_expr
+    assert "Time[0].Minute" in nt_expr
+    assert "CalcSessionGapPct()" in nt_expr
+    assert "CalcGapFromPrevDayPct()" in nt_expr
+    assert "CalcPrevDayClose()" in nt_expr
+    assert "CalcDayOpen()" in nt_expr
+
+    nt = generate_ninjatrader8_code(
+        "GapTimeParity",
+        "NQ",
+        {
+            "long_entry": expr,
+            "short_entry": "TimeHHMM == 945 && DayGapUp(0.25) == 1",
+            "long_exit": "TimeHHMM >= 1530",
+            "short_exit": "TimeHHMM >= 1530",
+        },
+        StratGenSettings(),
+        mode="backtest",
+        timeframe="15m",
+    )
+    assert nt["status"] == "success"
+    cs = nt["code"]
+    assert "UpdateSessionDayState();" in cs
+    assert "private void UpdateSessionDayState()" in cs
+    assert "private double CalcPrevDayClose()" in cs
+    assert "private double CalcDayOpen()" in cs
+    assert "private double CalcSessionGapPct()" in cs
+    assert "private double CalcGapFromPrevDayPct()" in cs
+    assert "((CalcSessionGapPct() <= -0.25) ? 1.0 : 0.0)" in cs
+    assert "((CalcSessionGapPct() >= 0.25) ? 1.0 : 0.0)" in cs
+
+
+
 

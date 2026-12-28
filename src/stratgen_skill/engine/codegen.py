@@ -382,6 +382,12 @@ class _RuleTranspiler:
                 pct = float(args[0]) if args else 0.5
                 thr = pct / 100.0 if pct > 0.05 else 0.005
                 return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Close[1] - Open[0]) / Close[1]) >= {thr:g}) ? 1.0 : 0.0)"
+            if key == "DAYGAPDOWN":
+                pct = abs(float(args[0])) if args else 0.25
+                return f"((CalcSessionGapPct() <= -{pct:g}) ? 1.0 : 0.0)"
+            if key == "DAYGAPUP":
+                pct = abs(float(args[0])) if args else 0.25
+                return f"((CalcSessionGapPct() >= {pct:g}) ? 1.0 : 0.0)"
             if key == "CONSECUTIVEHIGHERCLOSES":
                 bars_k = max(1, int(args[0]) if args else 3)
                 conds = " && ".join(f"(Close[{j}] > Close[{j + 1}])" for j in range(bars_k))
@@ -542,6 +548,12 @@ class _RuleTranspiler:
             pct = float(args[0]) if args else 0.5
             thr = pct / 100.0 if pct > 0.05 else 0.005
             return f"Iff(Close[1] > 0 and ((Close[1] - Open) / Close[1]) >= {thr:g}, 1, 0)"
+        if key == "DAYGAPDOWN":
+            pct = abs(float(args[0])) if args else 0.25
+            return f"Iff(CloseD(1) > 0 and (((OpenD(0) - CloseD(1)) / CloseD(1)) * 100) <= -{pct:g}, 1, 0)"
+        if key == "DAYGAPUP":
+            pct = abs(float(args[0])) if args else 0.25
+            return f"Iff(CloseD(1) > 0 and (((OpenD(0) - CloseD(1)) / CloseD(1)) * 100) >= {pct:g}, 1, 0)"
         if key == "CONSECUTIVEHIGHERCLOSES":
             bars_k = max(1, int(args[0]) if args else 3)
             conds = " and ".join(f"(Close[{j}] > Close[{j + 1}])" for j in range(bars_k))
@@ -568,6 +580,48 @@ class _RuleTranspiler:
                 if self.target == "quantconnect":
                     return f"bar.{field}" if field in ("Open", "High", "Low", "Close", "Volume") else "bar.Close"
                 return field
+            if field == "Hour":
+                if self.target == "ninjatrader":
+                    return "Time[0].Hour"
+                if self.target == "quantconnect":
+                    return "self.Time.hour"
+                return "IntPortion(Time / 100)"
+            if field == "Minute":
+                if self.target == "ninjatrader":
+                    return "Time[0].Minute"
+                if self.target == "quantconnect":
+                    return "self.Time.minute"
+                return "Mod(Time, 100)"
+            if field == "TimeHHMM":
+                if self.target == "ninjatrader":
+                    return "(Time[0].Hour * 100 + Time[0].Minute)"
+                if self.target == "quantconnect":
+                    return "(self.Time.hour * 100 + self.Time.minute)"
+                return "Time"
+            if field == "PrevDayClose":
+                if self.target == "ninjatrader":
+                    return "CalcPrevDayClose()"
+                if self.target == "quantconnect":
+                    return 'self._ind("PREVDAYCLOSE")'
+                return "CloseD(1)"
+            if field == "DayOpen":
+                if self.target == "ninjatrader":
+                    return "CalcDayOpen()"
+                if self.target == "quantconnect":
+                    return 'self._ind("DAYOPEN")'
+                return "OpenD(0)"
+            if field == "SessionGapPct":
+                if self.target == "ninjatrader":
+                    return "CalcSessionGapPct()"
+                if self.target == "quantconnect":
+                    return 'self._ind("SESSIONGAPPCT")'
+                return "Iff(CloseD(1) > 0, ((OpenD(0) - CloseD(1)) / CloseD(1)) * 100, 0)"
+            if field == "GapFromPrevDayPct":
+                if self.target == "ninjatrader":
+                    return "CalcGapFromPrevDayPct()"
+                if self.target == "quantconnect":
+                    return 'self._ind("GAPFROMPREVDAYPCT")'
+                return "Iff(CloseD(1) > 0, ((Close - CloseD(1)) / CloseD(1)) * 100, 0)"
             m_prev = re.match(r"^Prev(Open|High|Low|Close|Volume)(\d+)$", field)
             if m_prev:
                 col, shift_s = m_prev.group(1), int(m_prev.group(2))
@@ -1151,6 +1205,10 @@ namespace NinjaTrader.NinjaScript.Strategies
     private int _lastDayKey;
     private double _dailyRealized;
     private double _lastDailyCumProfit;
+    private DateTime _sessionLastDate = DateTime.MinValue;
+    private double _sessionPrevDayClose = double.NaN;
+    private double _sessionDayOpen = double.NaN;
+    private int _sessionLastBar = -1;
     private double _peakFavPrice;
     private int _entryBarIndex = -1;
     private DateTime _oosStartDateL = DateTime.MinValue;
@@ -1271,6 +1329,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         _lastDayKey = 0;
         _dailyRealized = 0.0;
         _lastDailyCumProfit = 0.0;
+        _sessionLastDate = DateTime.MinValue;
+        _sessionPrevDayClose = double.NaN;
+        _sessionDayOpen = double.NaN;
+        _sessionLastBar = -1;
       }}
       else if (State == State.Configure)
       {{
@@ -1300,6 +1362,47 @@ namespace NinjaTrader.NinjaScript.Strategies
       }}{parity_dataloaded_block}
     }}
 {parity_helpers_block}
+
+    private void UpdateSessionDayState()
+    {{
+      if (CurrentBar <= _sessionLastBar) return;
+      _sessionLastBar = CurrentBar;
+      DateTime barDate = Time[0].Date;
+      if (CurrentBar == 0)
+      {{
+        _sessionLastDate = barDate;
+        _sessionDayOpen = Open[0];
+        _sessionPrevDayClose = double.NaN;
+      }}
+      else if (barDate != _sessionLastDate)
+      {{
+        _sessionPrevDayClose = Close[1];
+        _sessionDayOpen = Open[0];
+        _sessionLastDate = barDate;
+      }}
+    }}
+
+    private double CalcPrevDayClose()
+    {{
+      return _sessionPrevDayClose;
+    }}
+
+    private double CalcDayOpen()
+    {{
+      return _sessionDayOpen;
+    }}
+
+    private double CalcSessionGapPct()
+    {{
+      if (double.IsNaN(_sessionPrevDayClose) || Math.Abs(_sessionPrevDayClose) <= 1e-12) return 0.0;
+      return ((_sessionDayOpen - _sessionPrevDayClose) / _sessionPrevDayClose) * 100.0;
+    }}
+
+    private double CalcGapFromPrevDayPct()
+    {{
+      if (double.IsNaN(_sessionPrevDayClose) || Math.Abs(_sessionPrevDayClose) <= 1e-12) return 0.0;
+      return ((Close[0] - _sessionPrevDayClose) / _sessionPrevDayClose) * 100.0;
+    }}
 
     private double CalcChoppinessIndex(int period)
     {{
@@ -1405,6 +1508,7 @@ namespace NinjaTrader.NinjaScript.Strategies
 
     protected override void OnBarUpdate()
     {{
+      UpdateSessionDayState();
 {parity_onbar_call}      if (CurrentBar < BarsRequiredToTrade) return;
 
       // Track entry bar index on the actual fill bar (exact StratGenV3 / NT8 OnBarClose parity)
