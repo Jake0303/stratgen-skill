@@ -365,6 +365,12 @@ def run_walkforward(
     )
 
     fin_sl, fin_pt, fin_p1, fin_p2, fin_msl, fin_mpt = last_best
+    rule_templates = {
+        "long_entry": long_entry_expr,
+        "short_entry": short_entry_expr,
+        "long_exit": long_exit_expr,
+        "short_exit": short_exit_expr,
+    }
     final_rules = {
         "long_entry": _format_rule_template(long_entry_expr, fin_p1, fin_p2),
         "short_entry": _format_rule_template(short_entry_expr, fin_p1, fin_p2),
@@ -380,6 +386,9 @@ def run_walkforward(
         "windows_completed": len(window_summaries),
         "risk_mode": "currency" if use_currency else "percent",
         "blind_holdout": holdout_info,
+        "p1_grid": list(p1_grid) if p1_grid else None,
+        "p2_grid": list(p2_grid) if p2_grid else None,
+        "rule_templates": rule_templates,
         "locked_final_params": {
             "risk_mode": "currency" if use_currency else "percent",
             "stop_loss_pct": None if use_currency else fin_sl,

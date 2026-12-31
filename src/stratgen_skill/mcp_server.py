@@ -777,13 +777,15 @@ TOOL_SPECS: List[Dict[str, Any]] = [
     {
         "profile": "portfolio",
         "name": "generate_ninjatrader_code",
-        "description": "Pillar 5: Generate zero-placeholder NinjaTrader 8 C# Backtest or Walk-Forward strategy code (Calculate.OnBarClose + AST-transpiled indicators + WFO window schedule).",
+        "description": "Pillar 5: Generate zero-placeholder NinjaTrader 8 C# Backtest or Walk-Forward strategy code (Calculate.OnBarClose + AST-transpiled indicators + WFO window schedule + native optimizable p1/p2 [NinjaScriptProperty] inputs for 1-click NT8 WFO).",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "strategy_name": {"type": "string"},
                 "symbol": {"type": "string"},
                 "mode": {"type": "string", "enum": ["auto", "backtest", "walkforward"], "default": "auto"},
+                "p1_name": {"type": "string", "description": "Optional custom C# [NinjaScriptProperty] name for {p1} (e.g., GapThresholdPct). Defaults to Param1 (or LongParam1/ShortParam1 for separate L+S WFO)."},
+                "p2_name": {"type": "string", "description": "Optional custom C# [NinjaScriptProperty] name for {p2} (e.g., IndicatorPeriod). Defaults to Param2 (or LongParam2/ShortParam2 for separate L+S WFO)."},
                 "daily_stop_loss_dollars": {"type": "number"},
                 "daily_profit_target_dollars": {"type": "number"},
                 "monthly_stop_loss_dollars": {"type": "number"},

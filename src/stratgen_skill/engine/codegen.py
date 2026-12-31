@@ -104,39 +104,82 @@ def _to_python_date(iso_date: str) -> str:
 class _RuleTranspiler:
     """Transpiles a validated StratGen rule AST into native NinjaScript, QuantConnect Python, EasyLanguage, or PowerLanguage."""
 
-    def __init__(self, target: str):
+    def __init__(self, target: str, param_types: Optional[Dict[str, str]] = None):
         self.target = target  # "ninjatrader" | "quantconnect" | "tradestation" | "multicharts"
+        self.param_types: Dict[str, str] = dict(param_types or {})
         self.used_indicators: List[tuple] = []
         self.nt_zlema_series: Dict[tuple, str] = {}
         self.nt_supertrend_series: Dict[tuple, str] = {}
         self.nt_psar_series: Dict[tuple, str] = {}
 
     @staticmethod
+    def _is_ident(val: Any) -> bool:
+        return isinstance(val, str) and bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", val))
+
+    @staticmethod
     def _num_token(val: Any) -> str:
+        if isinstance(val, str) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", val):
+            return val
         s = f"{float(val):g}" if isinstance(val, float) else str(int(val))
         return s.replace("-", "m").replace(".", "p")
 
-    def _register_nt_zlema(self, src: str, period: int) -> str:
-        p = max(2, int(period))
+    def _fmt_int(self, val: Any, default: int = 20) -> str:
+        if val is None:
+            return str(default)
+        if self._is_ident(val):
+            if self.param_types.get(val) == "double":
+                return f"Math.Max(1, (int)Math.Round({val}))"
+            return str(val)
+        return str(int(val))
+
+    def _fmt_float(self, val: Any, default: float = 2.0) -> str:
+        if val is None:
+            return f"{default:g}"
+        if self._is_ident(val):
+            return str(val)
+        return f"{float(val):g}"
+
+    def _register_nt_zlema(self, src: str, period: Any) -> str:
+        p = self._fmt_int(period, 20) if self._is_ident(period) else str(max(2, int(period)))
         key = (src, p)
         if key not in self.nt_zlema_series:
-            self.nt_zlema_series[key] = f"_sgZlema_{src}_{p}"
+            self.nt_zlema_series[key] = f"_sgZlema_{src}_{self._num_token(period if self._is_ident(period) else max(2, int(period)))}"
         return self.nt_zlema_series[key]
 
-    def _register_nt_supertrend(self, period: int, mult: float) -> str:
-        p = max(1, int(period))
-        m = float(mult) if float(mult) > 0.0 else 3.0
+    def _register_nt_supertrend(self, period: Any, mult: Any) -> str:
+        p = self._fmt_int(period, 10) if self._is_ident(period) else str(max(1, int(period)))
+        if self._is_ident(mult):
+            m = str(mult)
+            m_tok = mult
+        else:
+            mf = float(mult) if float(mult) > 0.0 else 3.0
+            m = f"{mf:g}"
+            m_tok = mf
         key = (p, m)
         if key not in self.nt_supertrend_series:
-            self.nt_supertrend_series[key] = f"_sgSuperTrend_{p}_{self._num_token(m)}"
+            p_tok = period if self._is_ident(period) else max(1, int(period))
+            self.nt_supertrend_series[key] = f"_sgSuperTrend_{self._num_token(p_tok)}_{self._num_token(m_tok)}"
         return self.nt_supertrend_series[key]
 
-    def _register_nt_psar(self, step: float, max_af: float) -> str:
-        st = max(1e-4, float(step))
-        mx = max(st, float(max_af))
+    def _register_nt_psar(self, step: Any, max_af: Any) -> str:
+        if self._is_ident(step):
+            st = str(step)
+            st_tok = step
+        else:
+            stf = max(1e-4, float(step))
+            st = f"{stf:g}"
+            st_tok = stf
+        if self._is_ident(max_af):
+            mx = str(max_af)
+            mx_tok = max_af
+        else:
+            stf_cmp = 0.02 if self._is_ident(step) else max(1e-4, float(step))
+            mxf = max(stf_cmp, float(max_af))
+            mx = f"{mxf:g}"
+            mx_tok = mxf
         key = (st, mx)
         if key not in self.nt_psar_series:
-            self.nt_psar_series[key] = f"_sgPsar_{self._num_token(st)}_{self._num_token(mx)}"
+            self.nt_psar_series[key] = f"_sgPsar_{self._num_token(st_tok)}_{self._num_token(mx_tok)}"
         return self.nt_psar_series[key]
 
     def transpile(self, expr: Optional[str]) -> str:
@@ -234,39 +277,39 @@ class _RuleTranspiler:
             )
 
         if self.target == "ninjatrader":
-            p = int(args[0]) if len(args) >= 1 else 20
+            p = self._fmt_int(args[0], 20) if len(args) >= 1 else "20"
             nt_src = f"{price_src}, " if (price_src and price_src != "Close") else ""
             if key == "CHOPPINESSINDEX":
-                p_ci = int(args[0]) if len(args) >= 1 else 14
+                p_ci = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 return f"CalcChoppinessIndex({p_ci})"
             if key == "VWAP":
                 vw_src = price_src or "Typical"
                 return f"CalcSessionVWAP({vw_src})"
             if key == "VROC":
-                p_vr = int(args[0]) if len(args) >= 1 else 14
-                sm_vr = int(args[1]) if len(args) >= 2 else 1
+                p_vr = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
+                sm_vr = self._fmt_int(args[1], 1) if len(args) >= 2 else "1"
                 return f"VROC({p_vr}, {sm_vr})[0]"
             if key == "LINEARREGRESSION":
-                p_lr = int(args[0]) if len(args) >= 1 else 14
+                p_lr = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 lr_src = price_src or "Close"
                 return f"CalcLinearRegression({lr_src}, {p_lr}, 0)"
             if key == "TIMESERIESFORECAST":
-                p_tsf = int(args[0]) if len(args) >= 1 else 14
-                f_tsf = int(args[1]) if len(args) >= 2 else 1
+                p_tsf = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
+                f_tsf = self._fmt_int(args[1], 1) if len(args) >= 2 else "1"
                 tsf_src = price_src or "Close"
                 return f"CalcTimeSeriesForecast({tsf_src}, {p_tsf}, {f_tsf}, 0)"
             if key == "LINEARREGRESSIONSLOPE":
-                p_lrs = int(args[0]) if len(args) >= 1 else 14
+                p_lrs = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 lrs_src = price_src or "Close"
                 return f"CalcLinearRegressionSlope({lrs_src}, {p_lrs}, 0)"
             if key == "KELTNER_UPPER":
-                m = float(args[1]) if len(args) > 1 else 2.0
-                return f"KeltnerChannel({m:g}, {p}).Upper[0]"
+                m = self._fmt_float(args[1], 2.0) if len(args) > 1 else "2"
+                return f"KeltnerChannel({m}, {p}).Upper[0]"
             if key == "KELTNER_MID":
                 return f"KeltnerChannel(2.0, {p}).Midline[0]"
             if key == "KELTNER_LOWER":
-                m = float(args[1]) if len(args) > 1 else 2.0
-                return f"KeltnerChannel({m:g}, {p}).Lower[0]"
+                m = self._fmt_float(args[1], 2.0) if len(args) > 1 else "2"
+                return f"KeltnerChannel({m}, {p}).Lower[0]"
             if key == "SMA":
                 return f"SMA({nt_src}{p})[0]"
             if key == "EMA":
@@ -277,37 +320,51 @@ class _RuleTranspiler:
                 return f"HMA({nt_src}{p})[0]"
             if key == "ZLEMA":
                 zl_src = price_src or "Close"
-                fld = self._register_nt_zlema(zl_src, p)
+                fld = self._register_nt_zlema(zl_src, args[0] if len(args) >= 1 else 20)
                 return f"{fld}.Values[0]"
             if key == "KAMA":
-                p_k = int(args[0]) if len(args) >= 1 else 10
+                p_k = self._fmt_int(args[0], 10) if len(args) >= 1 else "10"
                 return f"KAMA({nt_src}2, {p_k}, 30)[0]"
             if key == "PSAR":
-                st = float(args[0]) if len(args) >= 1 else 0.02
-                mx = float(args[1]) if len(args) >= 2 else 0.20
+                st = args[0] if len(args) >= 1 else 0.02
+                mx = args[1] if len(args) >= 2 else 0.20
                 fld = self._register_nt_psar(st, mx)
                 return f"{fld}.Values[0]"
             if key == "SUPERTREND":
-                p_st = int(args[0]) if len(args) >= 1 else 10
-                m_st = float(args[1]) if len(args) >= 2 else 3.0
+                p_st = args[0] if len(args) >= 1 else 10
+                m_st = args[1] if len(args) >= 2 else 3.0
                 fld = self._register_nt_supertrend(p_st, m_st)
                 return f"{fld}.Values[0]"
             if key == "CCI":
                 return f"CCI({p})[0]"
             if key == "MFI":
-                p_m = int(args[0]) if len(args) >= 1 else 14
+                p_m = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 return f"MFI({p_m})[0]"
             if key == "ADX":
-                p_a = int(args[0]) if len(args) >= 1 else 14
+                p_a = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 return f"ADX({p_a})[0]"
             if key == "HURST":
                 return f"((MAX(High, {p})[0] > MIN(Low, {p})[0] && ATR({p})[0] > 1e-9) ? ((Math.Log(MAX(High, {p})[0] - MIN(Low, {p})[0]) - Math.Log(ATR({p})[0])) / Math.Log({p})) : 0.5)"
             if key in ("VWAPUPPERSTDDEV", "VWAPUPPERSTDDEV1", "VWAPUPPERSTDDEV2", "VWAPUPPERSTDDEV3"):
-                m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
-                return f"(CalcSessionVWAP(Typical) + {m_v:g} * StdDev(20)[0])"
+                if key.endswith("3"):
+                    m_v = "3"
+                elif key.endswith("2"):
+                    m_v = "2"
+                elif key.endswith("1"):
+                    m_v = "1"
+                else:
+                    m_v = self._fmt_float(args[0], 1.0) if args else "1"
+                return f"(CalcSessionVWAP(Typical) + {m_v} * StdDev(20)[0])"
             if key in ("VWAPLOWERSTDDEV", "VWAPLOWERSTDDEV1", "VWAPLOWERSTDDEV2", "VWAPLOWERSTDDEV3"):
-                m_v = 3.0 if key.endswith("3") else (2.0 if key.endswith("2") else (1.0 if key.endswith("1") else (float(args[0]) if args else 1.0)))
-                return f"(CalcSessionVWAP(Typical) - {m_v:g} * StdDev(20)[0])"
+                if key.endswith("3"):
+                    m_v = "3"
+                elif key.endswith("2"):
+                    m_v = "2"
+                elif key.endswith("1"):
+                    m_v = "1"
+                else:
+                    m_v = self._fmt_float(args[0], 1.0) if args else "1"
+                return f"(CalcSessionVWAP(Typical) - {m_v} * StdDev(20)[0])"
             if key in ("PIVOTPOINT", "FIBPIVOTPOINT"):
                 return "((High[0] + Low[0] + Close[0]) / 3.0)"
             if key == "PIVOTPOINTR1":
@@ -327,33 +384,33 @@ class _RuleTranspiler:
             if key == "FIBS2":
                 return "(((High[0] + Low[0] + Close[0]) / 3.0) - 0.618 * (High[0] - Low[0]))"
             if key == "RSI":
-                p_r = int(args[0]) if len(args) >= 1 else 14
+                p_r = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 return f"RSI({nt_src}{p_r}, 1)[0]"
             if key == "MACD":
-                f = int(args[0]) if len(args) > 0 else 12
-                s = int(args[1]) if len(args) > 1 else 26
-                sig = int(args[2]) if len(args) > 2 else 9
+                f = self._fmt_int(args[0], 12) if len(args) > 0 else "12"
+                s = self._fmt_int(args[1], 26) if len(args) > 1 else "26"
+                sig = self._fmt_int(args[2], 9) if len(args) > 2 else "9"
                 return f"MACD({nt_src}{f}, {s}, {sig})[0]"
             if key == "MACDSIGNAL":
-                f = int(args[0]) if len(args) > 0 else 12
-                s = int(args[1]) if len(args) > 1 else 26
-                sig = int(args[2]) if len(args) > 2 else 9
+                f = self._fmt_int(args[0], 12) if len(args) > 0 else "12"
+                s = self._fmt_int(args[1], 26) if len(args) > 1 else "26"
+                sig = self._fmt_int(args[2], 9) if len(args) > 2 else "9"
                 return f"MACD({nt_src}{f}, {s}, {sig}).Avg[0]"
             if key == "MACDHIST":
-                f = int(args[0]) if len(args) > 0 else 12
-                s = int(args[1]) if len(args) > 1 else 26
-                sig = int(args[2]) if len(args) > 2 else 9
+                f = self._fmt_int(args[0], 12) if len(args) > 0 else "12"
+                s = self._fmt_int(args[1], 26) if len(args) > 1 else "26"
+                sig = self._fmt_int(args[2], 9) if len(args) > 2 else "9"
                 return f"MACD({nt_src}{f}, {s}, {sig}).Diff[0]"
             if key == "MOM":
                 return f"Momentum({nt_src}{p})[0]"
             if key == "ROC":
                 return f"ROC({nt_src}{p})[0]"
             if key == "STOCH_K":
-                p_s = int(args[0]) if len(args) >= 1 else 14
+                p_s = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
                 return f"StochasticsFast(3, {p_s}).K[0]"
             if key == "STOCH_D":
-                p_s = int(args[0]) if len(args) >= 1 else 14
-                sm_s = int(args[1]) if len(args) >= 2 else 3
+                p_s = self._fmt_int(args[0], 14) if len(args) >= 1 else "14"
+                sm_s = self._fmt_int(args[1], 3) if len(args) >= 2 else "3"
                 return f"StochasticsFast({sm_s}, {p_s}).D[0]"
             if key == "ATR":
                 return f"ATR({p})[0]"
@@ -361,12 +418,12 @@ class _RuleTranspiler:
                 px_ref = f"{price_src}[0]" if price_src else "Close[0]"
                 return f"((StdDev({nt_src}{p})[0] > 1e-9) ? (({px_ref} - SMA({nt_src}{p})[0]) / StdDev({nt_src}{p})[0]) : 0.0)"
             if key == "BB_UPPER":
-                m = float(args[1]) if len(args) > 1 else 2.0
+                m = self._fmt_float(args[1], 2.0) if len(args) > 1 else "2"
                 return f"Bollinger({nt_src}{m}, {p}).Upper[0]"
             if key == "BB_MID":
                 return f"SMA({nt_src}{p})[0]"
             if key == "BB_LOWER":
-                m = float(args[1]) if len(args) > 1 else 2.0
+                m = self._fmt_float(args[1], 2.0) if len(args) > 1 else "2"
                 return f"Bollinger({nt_src}{m}, {p}).Lower[0]"
             if key == "DONCHIAN_HIGH":
                 return f"MAX(High, {p})[1]"
@@ -375,17 +432,27 @@ class _RuleTranspiler:
             if key == "DONCHIAN_LOW":
                 return f"MIN(Low, {p})[1]"
             if key == "GAPUP":
+                if args and self._is_ident(args[0]):
+                    v = args[0]
+                    return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Open[0] - Close[1]) / Close[1]) >= (({v} > 0.05) ? ({v} / 100.0) : 0.005)) ? 1.0 : 0.0)"
                 pct = float(args[0]) if args else 0.5
                 thr = pct / 100.0 if pct > 0.05 else 0.005
                 return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Open[0] - Close[1]) / Close[1]) >= {thr:g}) ? 1.0 : 0.0)"
             if key == "GAPDOWN":
+                if args and self._is_ident(args[0]):
+                    v = args[0]
+                    return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Close[1] - Open[0]) / Close[1]) >= (({v} > 0.05) ? ({v} / 100.0) : 0.005)) ? 1.0 : 0.0)"
                 pct = float(args[0]) if args else 0.5
                 thr = pct / 100.0 if pct > 0.05 else 0.005
                 return f"((CurrentBar >= 2 && Close[1] > 1e-6 && ((Close[1] - Open[0]) / Close[1]) >= {thr:g}) ? 1.0 : 0.0)"
             if key == "DAYGAPDOWN":
+                if args and self._is_ident(args[0]):
+                    return f"((CalcSessionGapPct() <= -Math.Abs({args[0]})) ? 1.0 : 0.0)"
                 pct = abs(float(args[0])) if args else 0.25
                 return f"((CalcSessionGapPct() <= -{pct:g}) ? 1.0 : 0.0)"
             if key == "DAYGAPUP":
+                if args and self._is_ident(args[0]):
+                    return f"((CalcSessionGapPct() >= Math.Abs({args[0]})) ? 1.0 : 0.0)"
                 pct = abs(float(args[0])) if args else 0.25
                 return f"((CalcSessionGapPct() >= {pct:g}) ? 1.0 : 0.0)"
             if key == "CONSECUTIVEHIGHERCLOSES":
@@ -685,6 +752,106 @@ def transpile_rule_for_platform(expr: Optional[str], platform: str) -> str:
     return _RuleTranspiler(platform.lower()).transpile(expr)
 
 
+_INT_PERIOD_INDICATORS = {
+    "SMA", "EMA", "WMA", "HMA", "ZLEMA", "KAMA", "CCI", "MFI", "ADX", "HURST",
+    "RSI", "MACD", "MACDSIGNAL", "MACDHIST", "MACDDIF", "MACDDIFF",
+    "MOM", "ROC", "STOCH_K", "STOCH_D", "STOCHK", "STOCHD", "ATR", "ZSCORE",
+    "BB_UPPER", "BB_MID", "BB_LOWER", "BOLLINGERBANDUPPER", "BOLLINGERBANDMIDDLE", "BOLLINGERBANDLOWER",
+    "DONCHIAN_HIGH", "DONCHIAN_MID", "DONCHIAN_LOW", "DONCHIANHIGH", "DONCHIANMID", "DONCHIANLOW",
+    "HIGHEST", "LOWEST", "KELTNER_UPPER", "KELTNER_MID", "KELTNER_LOWER",
+    "KELTNERUPPER", "KELTNERMIDDLE", "KELTNERLOWER",
+    "CHOPPINESSINDEX", "CHOP", "CI", "VROC", "VOLUME_ROC",
+    "LINEARREGRESSION", "LINREG", "MLR", "TIMESERIESFORECAST", "TSF", "FORECAST",
+    "LINEARREGRESSIONSLOPE", "LRS", "SUPERTREND",
+    "CONSECUTIVEHIGHERCLOSES", "CONSECUTIVELOWERCLOSES",
+}
+
+_FLOAT_SECOND_ARG_INDICATORS = {
+    "KELTNER_UPPER", "KELTNER_MID", "KELTNER_LOWER",
+    "KELTNERUPPER", "KELTNERMIDDLE", "KELTNERLOWER",
+    "BB_UPPER", "BB_LOWER", "BOLLINGERBANDUPPER", "BOLLINGERBANDLOWER",
+    "SUPERTREND",
+}
+
+_FLOAT_FIRST_ARG_INDICATORS = {
+    "PSAR", "GAPUP", "GAPDOWN", "DAYGAPDOWN", "DAYGAPUP",
+    "VWAPUPPERSTDDEV", "VWAPLOWERSTDDEV",
+}
+
+_PRICE_SOURCE_NAMES = {"Open", "High", "Low", "Close", "Typical", "Median", "Weighted"}
+
+
+def _infer_param_cs_type(placeholder: str, exprs: List[Optional[str]], values: List[Any]) -> str:
+    """Infer whether an optimizable `{p1}`/`{p2}` NT8 property should be `int` or `double`."""
+    non_null = [v for v in values if v is not None]
+    for v in non_null:
+        if isinstance(v, float) and not v.is_integer():
+            return "double"
+
+    sentinel = "_SG_PARAM_CHECK_"
+    used_as_int_slot = False
+    used_as_float_slot = False
+
+    for expr in exprs:
+        if not expr or placeholder not in expr:
+            continue
+        test_expr = expr.replace(placeholder, sentinel)
+        chk = validate_rule_expression(test_expr)
+        if not chk.get("valid"):
+            continue
+        try:
+            tree = ast.parse(chk["normalized"], mode="eval")
+        except Exception:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                fn = node.func.id.upper()
+                call_args = list(node.args)
+                if call_args and isinstance(call_args[0], ast.Name) and call_args[0].id in _PRICE_SOURCE_NAMES:
+                    call_args = call_args[1:]
+                elif call_args and isinstance(call_args[-1], ast.Name) and call_args[-1].id in _PRICE_SOURCE_NAMES:
+                    call_args = call_args[:-1]
+                for idx_a, arg_node in enumerate(call_args):
+                    if isinstance(arg_node, ast.Name) and arg_node.id == sentinel:
+                        if idx_a == 0 and fn in _FLOAT_FIRST_ARG_INDICATORS:
+                            used_as_float_slot = True
+                        elif idx_a == 1 and fn in _FLOAT_SECOND_ARG_INDICATORS:
+                            used_as_float_slot = True
+                        elif idx_a == 1 and fn == "PSAR":
+                            used_as_float_slot = True
+                        elif fn in _INT_PERIOD_INDICATORS:
+                            used_as_int_slot = True
+
+    if used_as_int_slot and not used_as_float_slot:
+        return "int"
+    if used_as_float_slot:
+        return "double"
+    if non_null and all(isinstance(v, int) and not isinstance(v, bool) for v in non_null):
+        return "int"
+    return "double"
+
+
+def _build_param_range(cs_type: str, values: List[Any]) -> str:
+    """Build a NinjaScript [Range(...), NinjaScriptProperty] attribute that never blocks wider WFO sweeps."""
+    nums = [float(v) for v in values if v is not None]
+    if cs_type == "int":
+        if any(v <= 0 for v in nums):
+            return "[Range(int.MinValue, int.MaxValue), NinjaScriptProperty]"
+        return "[Range(1, int.MaxValue), NinjaScriptProperty]"
+    if any(v < 0 for v in nums):
+        return "[Range(double.MinValue, double.MaxValue), NinjaScriptProperty]"
+    return "[Range(0, double.MaxValue), NinjaScriptProperty]"
+
+
+def _format_cs_default(cs_type: str, val: Any) -> str:
+    if cs_type == "int":
+        return str(int(round(float(val)))) if val is not None else "14"
+    if val is None:
+        return "1.0"
+    f = float(val)
+    return f"{f:g}" if ("." in f"{f:g}" or "e" in f"{f:g}" or "E" in f"{f:g}") else f"{f:.1f}"
+
+
 # ---------------------------------------------------------------------------
 # 1. NinjaTrader 8 (C# NinjaScript) — StratGenV3 Desktop Exact Format
 # ---------------------------------------------------------------------------
@@ -699,6 +866,15 @@ def generate_ninjatrader8_code(
     wfo_windows_long: Optional[List[Dict[str, Any]]] = None,
     wfo_windows_short: Optional[List[Dict[str, Any]]] = None,
     timeframe: str = "Daily",
+    rule_templates: Optional[Dict[str, Optional[str]]] = None,
+    p1_name: Optional[str] = None,
+    p2_name: Optional[str] = None,
+    p1_grid: Optional[List[Any]] = None,
+    p2_grid: Optional[List[Any]] = None,
+    p1_grid_long: Optional[List[Any]] = None,
+    p2_grid_long: Optional[List[Any]] = None,
+    p1_grid_short: Optional[List[Any]] = None,
+    p2_grid_short: Optional[List[Any]] = None,
 ) -> Dict[str, Any]:
     """Generate production-ready NinjaTrader 8 C# NinjaScript code for backtest or walk-forward deployment."""
     cls = build_canonical_strategy_name(symbol, timeframe, rules, custom_name=strategy_name)
@@ -760,15 +936,207 @@ def generate_ninjatrader8_code(
     base_trail = trail_usd if use_currency else trail_pct
 
     nt = _RuleTranspiler("ninjatrader")
-    long_entry_raw = rules.get("long_entry") or "false"
-    short_entry_raw = rules.get("short_entry") or "false"
-    long_exit_raw = rules.get("long_exit") or "false"
-    short_exit_raw = rules.get("short_exit") or "false"
 
-    long_entry_cs = nt.transpile(rules.get("long_entry"))
-    short_entry_cs = nt.transpile(rules.get("short_entry"))
-    long_exit_cs = nt.transpile(rules.get("long_exit"))
-    short_exit_cs = nt.transpile(rules.get("short_exit"))
+    # Resolve native NT8 optimizable entry parameters (p1 / p2) when rule templates contain {p1} or {p2}
+    eff_templates: Dict[str, Optional[str]] = dict(rule_templates or {})
+    if not any(eff_templates.values()):
+        if any(isinstance(v, str) and ("{p1}" in v or "{p2}" in v) for v in rules.values()):
+            eff_templates = dict(rules)
+
+    l_ent_tpl = eff_templates.get("long_entry")
+    l_ext_tpl = eff_templates.get("long_exit")
+    s_ent_tpl = eff_templates.get("short_entry")
+    s_ext_tpl = eff_templates.get("short_exit")
+
+    long_tpls = [e for e in (l_ent_tpl, l_ext_tpl) if e]
+    short_tpls = [e for e in (s_ent_tpl, s_ext_tpl) if e]
+    long_has_p1 = any("{p1}" in e for e in long_tpls)
+    long_has_p2 = any("{p2}" in e for e in long_tpls)
+    short_has_p1 = any("{p1}" in e for e in short_tpls)
+    short_has_p2 = any("{p2}" in e for e in short_tpls)
+    has_optimizable_entry_params = long_has_p1 or long_has_p2 or short_has_p1 or short_has_p2
+
+    has_distinct_ls_windows = bool(
+        wfo_windows_long
+        and wfo_windows_short
+        and wfo_windows_long is not wfo_windows_short
+        and wfo_windows_long != wfo_windows_short
+    )
+    use_separate_ls_params = has_distinct_ls_windows and (long_has_p1 or long_has_p2) and (short_has_p1 or short_has_p2)
+
+    entry_param_specs: List[Dict[str, Any]] = []
+    prop_l1 = prop_l2 = prop_s1 = prop_s2 = None
+    default_l1 = default_l2 = default_s1 = default_s2 = None
+
+    def _collect_vals(grid: Optional[List[Any]], win_list: List[Dict[str, Any]], key_name: str) -> List[Any]:
+        vals: List[Any] = []
+        if grid:
+            vals.extend(grid)
+        for w_item in win_list:
+            if w_item.get(key_name) is not None:
+                vals.append(w_item.get(key_name))
+        return vals
+
+    def _last_val(win_list: List[Dict[str, Any]], key_name: str, grid: Optional[List[Any]], fallback: Any) -> Any:
+        for w_item in reversed(win_list):
+            if w_item.get(key_name) is not None:
+                return w_item.get(key_name)
+        if grid:
+            return grid[-1]
+        return fallback
+
+    if has_optimizable_entry_params:
+        next_order = 5
+        if use_separate_ls_params:
+            base1 = _safe_identifier(p1_name) if p1_name else "Param1"
+            base2 = _safe_identifier(p2_name) if p2_name else "Param2"
+            if long_has_p1:
+                vals = _collect_vals(p1_grid_long or p1_grid, wins_l, "selected_p1")
+                cs_t = _infer_param_cs_type("{p1}", long_tpls, vals)
+                d_val = _last_val(wins_l, "selected_p1", p1_grid_long or p1_grid, 14 if cs_t == "int" else 1.0)
+                prop_l1 = f"Long{base1}"
+                default_l1 = d_val
+                entry_param_specs.append({
+                    "name": prop_l1,
+                    "display": f"Long {base1} (p1)" if p1_name else "Long Entry Param 1 (p1)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop_l1] = cs_t
+                next_order += 1
+            if long_has_p2:
+                vals = _collect_vals(p2_grid_long or p2_grid, wins_l, "selected_p2")
+                cs_t = _infer_param_cs_type("{p2}", long_tpls, vals)
+                d_val = _last_val(wins_l, "selected_p2", p2_grid_long or p2_grid, 14 if cs_t == "int" else 1.0)
+                prop_l2 = f"Long{base2}"
+                default_l2 = d_val
+                entry_param_specs.append({
+                    "name": prop_l2,
+                    "display": f"Long {base2} (p2)" if p2_name else "Long Entry Param 2 (p2)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop_l2] = cs_t
+                next_order += 1
+            if short_has_p1:
+                vals = _collect_vals(p1_grid_short or p1_grid, wins_s, "selected_p1")
+                cs_t = _infer_param_cs_type("{p1}", short_tpls, vals)
+                d_val = _last_val(wins_s, "selected_p1", p1_grid_short or p1_grid, 14 if cs_t == "int" else 1.0)
+                prop_s1 = f"Short{base1}"
+                default_s1 = d_val
+                entry_param_specs.append({
+                    "name": prop_s1,
+                    "display": f"Short {base1} (p1)" if p1_name else "Short Entry Param 1 (p1)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop_s1] = cs_t
+                next_order += 1
+            if short_has_p2:
+                vals = _collect_vals(p2_grid_short or p2_grid, wins_s, "selected_p2")
+                cs_t = _infer_param_cs_type("{p2}", short_tpls, vals)
+                d_val = _last_val(wins_s, "selected_p2", p2_grid_short or p2_grid, 14 if cs_t == "int" else 1.0)
+                prop_s2 = f"Short{base2}"
+                default_s2 = d_val
+                entry_param_specs.append({
+                    "name": prop_s2,
+                    "display": f"Short {base2} (p2)" if p2_name else "Short Entry Param 2 (p2)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop_s2] = cs_t
+                next_order += 1
+        else:
+            all_tpls = long_tpls + short_tpls
+            if long_has_p1 or short_has_p1:
+                vals = _collect_vals(p1_grid or p1_grid_long or p1_grid_short, wins, "selected_p1")
+                cs_t = _infer_param_cs_type("{p1}", all_tpls, vals)
+                d_val = _last_val(wins, "selected_p1", p1_grid or p1_grid_long or p1_grid_short, 14 if cs_t == "int" else 1.0)
+                prop1 = _safe_identifier(p1_name) if p1_name else "Param1"
+                prop_l1 = prop_s1 = prop1
+                default_l1 = default_s1 = d_val
+                entry_param_specs.append({
+                    "name": prop1,
+                    "display": f"{prop1} (p1)" if p1_name else "Entry Param 1 (p1)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop1] = cs_t
+                next_order += 1
+            if long_has_p2 or short_has_p2:
+                vals = _collect_vals(p2_grid or p2_grid_long or p2_grid_short, wins, "selected_p2")
+                cs_t = _infer_param_cs_type("{p2}", all_tpls, vals)
+                d_val = _last_val(wins, "selected_p2", p2_grid or p2_grid_long or p2_grid_short, 14 if cs_t == "int" else 1.0)
+                prop2 = _safe_identifier(p2_name) if p2_name else "Param2"
+                prop_l2 = prop_s2 = prop2
+                default_l2 = default_s2 = d_val
+                entry_param_specs.append({
+                    "name": prop2,
+                    "display": f"{prop2} (p2)" if p2_name else "Entry Param 2 (p2)",
+                    "cs_type": cs_t,
+                    "default": d_val,
+                    "default_cs": _format_cs_default(cs_t, d_val),
+                    "range_attr": _build_param_range(cs_t, vals),
+                    "order": next_order,
+                })
+                nt.param_types[prop2] = cs_t
+                next_order += 1
+
+    def _subst_rule(expr: Optional[str], v1: Any, v2: Any) -> Optional[str]:
+        if not expr:
+            return expr
+        out_s = expr
+        if v1 is not None:
+            out_s = out_s.replace("{p1}", str(v1))
+        if v2 is not None:
+            out_s = out_s.replace("{p2}", str(v2))
+        return out_s
+
+    long_entry_raw = _subst_rule(rules.get("long_entry"), default_l1, default_l2) or "false"
+    short_entry_raw = _subst_rule(rules.get("short_entry"), default_s1, default_s2) or "false"
+    long_exit_raw = _subst_rule(rules.get("long_exit"), default_l1, default_l2) or "false"
+    short_exit_raw = _subst_rule(rules.get("short_exit"), default_s1, default_s2) or "false"
+
+    long_entry_cs = nt.transpile(_subst_rule(rules.get("long_entry"), default_l1, default_l2))
+    short_entry_cs = nt.transpile(_subst_rule(rules.get("short_entry"), default_s1, default_s2))
+    long_exit_cs = nt.transpile(_subst_rule(rules.get("long_exit"), default_l1, default_l2))
+    short_exit_cs = nt.transpile(_subst_rule(rules.get("short_exit"), default_s1, default_s2))
+
+    live_long_entry_cs = (
+        nt.transpile(_subst_rule(l_ent_tpl, prop_l1, prop_l2))
+        if (has_optimizable_entry_params and l_ent_tpl)
+        else long_entry_cs
+    )
+    live_long_exit_cs = (
+        nt.transpile(_subst_rule(l_ext_tpl, prop_l1, prop_l2))
+        if (has_optimizable_entry_params and l_ext_tpl)
+        else long_exit_cs
+    )
+    live_short_entry_cs = (
+        nt.transpile(_subst_rule(s_ent_tpl, prop_s1, prop_s2))
+        if (has_optimizable_entry_params and s_ent_tpl)
+        else short_entry_cs
+    )
+    live_short_exit_cs = (
+        nt.transpile(_subst_rule(s_ext_tpl, prop_s1, prop_s2))
+        if (has_optimizable_entry_params and s_ext_tpl)
+        else short_exit_cs
+    )
 
     n_win_l = max(1, len(wins_l))
     n_win_s = max(1, len(wins_s))
@@ -968,14 +1336,14 @@ def generate_ninjatrader8_code(
 
     for (st_p, st_m), fld in nt.nt_supertrend_series.items():
         parity_field_lines.append(f"    private ParitySuperTrendState {fld};")
-        parity_init_lines.append(f"        {fld} = new ParitySuperTrendState(this, {st_p}, {st_m:g});")
+        parity_init_lines.append(f"        {fld} = new ParitySuperTrendState(this, {st_p}, {st_m});")
         parity_update_lines.append(
             f"      if ({fld} != null) {fld}.Update(CurrentBar, High[0], Low[0], Close[0], CurrentBar > 0 ? Close[1] : Close[0]);"
         )
 
     for (ps_st, ps_mx), fld in nt.nt_psar_series.items():
         parity_field_lines.append(f"    private ParityPsarState {fld};")
-        parity_init_lines.append(f"        {fld} = new ParityPsarState(this, {ps_st:g}, {ps_mx:g});")
+        parity_init_lines.append(f"        {fld} = new ParityPsarState(this, {ps_st}, {ps_mx});")
         parity_update_lines.append(f"      if ({fld} != null) {fld}.Update(CurrentBar, High, Low);")
 
     if has_parity_zlema:
@@ -1164,6 +1532,57 @@ def generate_ninjatrader8_code(
     sc_h = int(sc_parts[0]) if len(sc_parts) >= 1 and sc_parts[0].isdigit() else 15
     sc_m = int(sc_parts[1]) if len(sc_parts) >= 2 and sc_parts[1].isdigit() else 30
 
+    if entry_param_specs:
+        prop_lines = [
+            "",
+            "    // Optimizable Entry Parameters (used when UseWalkForwardSchedule = false or Date >= OverrideAfterDate)",
+        ]
+        default_lines = []
+        for spec_p in entry_param_specs:
+            prop_lines.append(f"    {spec_p['range_attr']}")
+            prop_lines.append(
+                f"    [Display(Name = \"{spec_p['display']}\", GroupName = \"Entry (Optimizable)\", Order = {spec_p['order']})]"
+            )
+            prop_lines.append(f"    public {spec_p['cs_type']} {spec_p['name']} {{ get; set; }}")
+            default_lines.append(f"        {spec_p['name']} = {spec_p['default_cs']};")
+        entry_params_props_block = "\n".join(prop_lines) + "\n"
+        entry_params_defaults_block = "\n".join(default_lines) + "\n"
+        indented_long_cases = "\n".join("  " + ln for ln in long_switch_cases)
+        indented_short_cases = "\n".join("  " + ln for ln in short_switch_cases)
+        signal_eval_block = (
+            "      if (useLiveOverride)\n"
+            "      {\n"
+            f"        longEntrySignal = {live_long_entry_cs};\n"
+            f"        longExitSignal = {live_long_exit_cs};\n"
+            f"        shortEntrySignal = {live_short_entry_cs};\n"
+            f"        shortExitSignal = {live_short_exit_cs};\n"
+            "      }\n"
+            "      else\n"
+            "      {\n"
+            "        switch (_activeLong)\n"
+            "        {\n"
+            f"{indented_long_cases}\n"
+            "        }\n\n"
+            "        switch (_activeShort)\n"
+            "        {\n"
+            f"{indented_short_cases}\n"
+            "        }\n"
+            "      }"
+        )
+    else:
+        entry_params_props_block = ""
+        entry_params_defaults_block = ""
+        signal_eval_block = (
+            "      switch (_activeLong)\n"
+            "      {\n"
+            f"{long_switch_block}\n"
+            "      }\n\n"
+            "      switch (_activeShort)\n"
+            "      {\n"
+            f"{short_switch_block}\n"
+            "      }"
+        )
+
     code = f"""#region Using declarations
 using System;
 using System.Collections.Generic;
@@ -1230,7 +1649,7 @@ namespace NinjaTrader.NinjaScript.Strategies
     [Range(0, int.MaxValue), NinjaScriptProperty]
     [Display(Name = "Short Template Window Index", GroupName = "Walk-Forward", Order = 4)]
     public int ShortTemplateWindowIndex {{ get; set; }}
-
+{entry_params_props_block}
     // Optimizable Long exit / risk inputs (used when UseWalkForwardSchedule = false or Date >= OverrideAfterDate)
     [Range(0, double.MaxValue), NinjaScriptProperty]
     [Display(Name = "Long Profit Target", GroupName = "Exits (Long)", Order = 10)]
@@ -1303,7 +1722,7 @@ namespace NinjaTrader.NinjaScript.Strategies
         OverrideAfterDate = 0;
         LongTemplateWindowIndex = {last_idx_l};
         ShortTemplateWindowIndex = {last_idx_s};
-        LongProfitTarget = {final_pt_l};
+{entry_params_defaults_block}        LongProfitTarget = {final_pt_l};
         LongStopLoss = {final_sl_l};
         LongTrailStop = {final_tr_l};
         LongNBars = {final_nb_l};
@@ -1615,15 +2034,7 @@ namespace NinjaTrader.NinjaScript.Strategies
       bool longEntrySignal = false, longExitSignal = false;
       bool shortEntrySignal = false, shortExitSignal = false;
 
-      switch (_activeLong)
-      {{
-{long_switch_block}
-      }}
-
-      switch (_activeShort)
-      {{
-{short_switch_block}
-      }}
+{signal_eval_block}
 
       // Intraday session close flatten (e.g. 15:30)
       bool atSessionClose = exitOnSessionClose && Time[0].TimeOfDay >= _sessionCloseTime;
@@ -1710,6 +2121,10 @@ namespace NinjaTrader.NinjaScript.Strategies
         "symbol": symbol.upper(),
         "filename": f"{cls}.cs",
         "walkforward_windows_embedded": len(wins) if is_wf else 0,
+        "optimizable_entry_params": [
+            {"name": s["name"], "type": s["cs_type"], "default": s["default"]}
+            for s in entry_param_specs
+        ],
         "global_rules_embedded": {
             "calculate": "Calculate.OnBarClose",
             "slippage_ticks": slip,

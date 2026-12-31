@@ -713,5 +713,166 @@ def test_time_hhmm_and_prior_day_gap_signals_nt8_parity():
     assert "((CalcSessionGapPct() >= 0.25) ? 1.0 : 0.0)" in cs
 
 
+def test_nt8_native_wfo_p1_p2_ninjascript_properties_joint_and_separate(tmp_path: Path):
+    """Verify native NT8 WFO exposes raw numeric p1 & p2 [NinjaScriptProperty] inputs
+    (both default Param1/Param2 and custom names like GapThresholdPct/IndicatorPeriod,
+    plus LongParam1/ShortParam1 for separate L+S WFO) with if (useLiveOverride) evaluation."""
+    from stratgen_skill.config import StratGenSettings
+    from stratgen_skill.engine.codegen import generate_ninjatrader8_code
+
+    # 1. Exact NQFaderV3 pattern: p1 = double threshold (0.2..0.5), p2 = int indicator period (14, 20)
+    tpls = {
+        "long_entry": "TimeHHMM == 945 && GapFromPrevDayPct <= -{p1} && Close > KeltnerLower({p2}, 1.5)",
+        "short_entry": "TimeHHMM == 945 && GapFromPrevDayPct >= {p1} && VROC({p2}) > 0",
+        "long_exit": None,
+        "short_exit": None,
+    }
+    wfo_wins = [
+        {
+            "is_start": "2015-01-02",
+            "oos_start": "2016-01-04",
+            "oos_end": "2016-12-30",
+            "risk_mode": "currency",
+            "selected_profit_target_dollars": 3000.0,
+            "selected_stop_loss_dollars": 2000.0,
+            "selected_p1": 0.3,
+            "selected_p2": 20,
+            "selected_long_entry": "TimeHHMM == 945 && GapFromPrevDayPct <= -0.3 && Close > KeltnerLower(20, 1.5)",
+            "selected_short_entry": "TimeHHMM == 945 && GapFromPrevDayPct >= 0.3 && VROC(20) > 0",
+        },
+        {
+            "is_start": "2016-01-04",
+            "oos_start": "2017-01-03",
+            "oos_end": "2017-12-29",
+            "risk_mode": "currency",
+            "selected_profit_target_dollars": 2000.0,
+            "selected_stop_loss_dollars": 2000.0,
+            "selected_p1": 0.5,
+            "selected_p2": 14,
+            "selected_long_entry": "TimeHHMM == 945 && GapFromPrevDayPct <= -0.5 && Close > KeltnerLower(14, 1.5)",
+            "selected_short_entry": "TimeHHMM == 945 && GapFromPrevDayPct >= 0.5 && VROC(14) > 0",
+        },
+    ]
+
+    # Custom names matching NQFaderV3.cs reference
+    nt_custom = generate_ninjatrader8_code(
+        strategy_name="NQFaderV3Test",
+        symbol="NQ",
+        rules={
+            "long_entry": wfo_wins[-1]["selected_long_entry"],
+            "short_entry": wfo_wins[-1]["selected_short_entry"],
+            "long_exit": None,
+            "short_exit": None,
+        },
+        settings=StratGenSettings(stop_loss_dollars=2000.0, profit_target_dollars=2000.0, exit_on_session_close=True, session_close_time="13:58"),
+        mode="walkforward",
+        wfo_windows=wfo_wins,
+        timeframe="15m",
+        rule_templates=tpls,
+        p1_name="GapThresholdPct",
+        p2_name="IndicatorPeriod",
+        p1_grid=[0.2, 0.3, 0.4, 0.5],
+        p2_grid=[14, 20],
+    )
+    cs = nt_custom["code"]
+    assert nt_custom["optimizable_entry_params"] == [
+        {"name": "GapThresholdPct", "type": "double", "default": 0.5},
+        {"name": "IndicatorPeriod", "type": "int", "default": 14},
+    ]
+    assert 'GroupName = "Entry (Optimizable)", Order = 5' in cs
+    assert "public double GapThresholdPct { get; set; }" in cs
+    assert 'GroupName = "Entry (Optimizable)", Order = 6' in cs
+    assert "public int IndicatorPeriod { get; set; }" in cs
+    assert "GapThresholdPct = 0.5;" in cs
+    assert "IndicatorPeriod = 14;" in cs
+    assert "if (useLiveOverride)" in cs
+    assert "(CalcGapFromPrevDayPct() <= (-GapThresholdPct)) && (Close[0] > KeltnerChannel(1.5, IndicatorPeriod).Lower[0])" in cs
+    assert "(CalcGapFromPrevDayPct() >= GapThresholdPct) && (VROC(IndicatorPeriod, 1)[0] > 0)" in cs
+    assert "switch (_activeLong)" in cs and "switch (_activeShort)" in cs
+    assert "KeltnerChannel(1.5, 20).Lower[0]" in cs and "VROC(14, 1)[0] > 0" in cs
+
+    # 2. Router end-to-end Joint WFO automatically persists rule_templates and emits Param1 / Param2
+    router = StratGenRouter(workspace_dir=tmp_path, mode="local")
+    wf = router.dispatch(
+        "run_walkforward_analysis",
+        {
+            "symbol": "NQ",
+            "years": 6.0,
+            "windows": 3,
+            "in_sample_ratio": 0.50,
+            "reserve_blind_holdout_months": 0,
+            "long_entry_expression": "Open > EMA({p1}) + {p2} * ATR({p1})",
+            "short_entry_expression": "Close < EMA({p1}) - {p2} * ATR({p1})",
+            "p1_grid": [10, 20],
+            "p2_grid": [0.5, 1.5],
+            "sl_dollars_grid": [3000, 4000],
+            "pt_dollars_grid": [4000, 5000],
+        },
+    )
+    assert wf["status"] == "success"
+    nt_joint = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt_joint["status"] == "success"
+    cs_j = nt_joint["code"]
+    assert "public int Param1 { get; set; }" in cs_j
+    assert "public double Param2 { get; set; }" in cs_j
+    assert "if (useLiveOverride)" in cs_j
+    assert "EMA(Param1)[0]" in cs_j and "ATR(Param1)[0]" in cs_j and "Param2" in cs_j
+
+    # 3. Separate Long/Short WFO emits independent LongParam1/LongParam2 & ShortParam1/ShortParam2
+    sep = router.dispatch(
+        "run_separate_long_short_walkforward",
+        {
+            "symbol": "NQ",
+            "strategy_name": "NQ_Sep_NativeWFO",
+            "start_date": "2019-01-01",
+            "is_days": 365,
+            "oos_days": 365,
+            "reserve_blind_holdout_months": 0,
+            "long_entry_expression": "Open > KeltnerUpper({p1}, {p2}) && PrevOpen1 < KeltnerUpper({p1}, {p2})",
+            "auto_mirror_short": True,
+            "add_to_portfolio": False,
+            "p1_grid": [20, 30],
+            "p2_grid": [1.5, 2.5],
+            "sl_dollars_grid": [3000, 5000],
+            "pt_dollars_grid": [3000, 5000],
+        },
+    )
+    assert sep["status"] == "success"
+    nt_sep = router.dispatch("generate_ninjatrader_code", {"mode": "walkforward"})
+    assert nt_sep["status"] == "success"
+    cs_s = nt_sep["code"]
+    assert "public int LongParam1 { get; set; }" in cs_s
+    assert "public double LongParam2 { get; set; }" in cs_s
+    assert "public int ShortParam1 { get; set; }" in cs_s
+    assert "public double ShortParam2 { get; set; }" in cs_s
+    assert "KeltnerChannel(LongParam2, LongParam1).Upper[0]" in cs_s
+    assert "KeltnerChannel(ShortParam2, ShortParam1).Lower[0]" in cs_s
+
+    # 4. Stateful parity indicators (ZLEMA / SuperTrend) work with dynamic p1/p2 properties
+    nt_parity = generate_ninjatrader8_code(
+        strategy_name="DynamicParityTest",
+        symbol="GC",
+        rules={"long_entry": "Close > ZLEMA(20)", "short_entry": "Close < SuperTrend(14, 3.0)", "long_exit": None, "short_exit": None},
+        settings=StratGenSettings(),
+        mode="backtest",
+        rule_templates={"long_entry": "Close > ZLEMA({p1})", "short_entry": "Close < SuperTrend({p1}, {p2})", "long_exit": None, "short_exit": None},
+        p1_grid=[10, 20],
+        p2_grid=[2.0, 3.0],
+    )
+    cs_p = nt_parity["code"]
+    assert "public int Param1 { get; set; }" in cs_p
+    assert "public double Param2 { get; set; }" in cs_p
+    assert "_sgZlema_Close_Param1 = new ParityZlemaState(this, Param1);" in cs_p
+    assert "_sgSuperTrend_Param1_Param2 = new ParitySuperTrendState(this, Param1, Param2);" in cs_p
+
+    # 5. Walk-forward reference file matches native NT8 WFO p1/p2 pattern
+    ref_path = Path(__file__).resolve().parents[1] / "walkforwardcodereference.txt"
+    ref_text = ref_path.read_text(encoding="utf-8")
+    assert "public double GapThresholdPct { get; set; }" in ref_text
+    assert "public int IndicatorPeriod { get; set; }" in ref_text
+    assert "if (useLiveOverride)" in ref_text
+
+
+
 
 

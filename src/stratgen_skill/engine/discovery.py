@@ -1591,6 +1591,16 @@ def run_top_n_walkforward(
                     "locked_final_params_short": best_s["locked_final_params"],
                     "global_rules_applied": best_l["global_rules_applied"],
                     "rules": combined_rules,
+                    "rule_templates": {
+                        "long_entry": (best_l.get("rule_templates") or {}).get("long_entry"),
+                        "long_exit": (best_l.get("rule_templates") or {}).get("long_exit"),
+                        "short_entry": (best_s.get("rule_templates") or {}).get("short_entry"),
+                        "short_exit": (best_s.get("rule_templates") or {}).get("short_exit"),
+                    },
+                    "p1_grid_long": best_l.get("p1_grid"),
+                    "p2_grid_long": best_l.get("p2_grid"),
+                    "p1_grid_short": best_s.get("p1_grid"),
+                    "p2_grid_short": best_s.get("p2_grid"),
                     "oos_metrics": combined_metrics,
                     "overlapping_sum_metrics": {
                         k: v for k, v in overlap_metrics.items() if k not in ("equity_curve", "daily_pnl")

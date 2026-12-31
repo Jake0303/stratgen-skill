@@ -890,6 +890,15 @@ class StratGenRouter:
                     wfo_windows_long=best_wfo.get("long_windows"),
                     wfo_windows_short=best_wfo.get("short_windows"),
                     timeframe=timeframe,
+                    rule_templates=best_wfo.get("rule_templates"),
+                    p1_name=args.get("p1_name"),
+                    p2_name=args.get("p2_name"),
+                    p1_grid=best_wfo.get("p1_grid"),
+                    p2_grid=best_wfo.get("p2_grid"),
+                    p1_grid_long=best_wfo.get("p1_grid_long"),
+                    p2_grid_long=best_wfo.get("p2_grid_long"),
+                    p1_grid_short=best_wfo.get("p1_grid_short"),
+                    p2_grid_short=best_wfo.get("p2_grid_short"),
                 )
             else:
                 out["ninjatrader_export"] = {
@@ -1226,6 +1235,16 @@ class StratGenRouter:
             "locked_final_params_short": wf_short["locked_final_params"],
             "global_rules_applied": wf_long["global_rules_applied"],
             "rules": combined_rules,
+            "rule_templates": {
+                "long_entry": (wf_long.get("rule_templates") or {}).get("long_entry"),
+                "long_exit": (wf_long.get("rule_templates") or {}).get("long_exit"),
+                "short_entry": (wf_short.get("rule_templates") or {}).get("short_entry"),
+                "short_exit": (wf_short.get("rule_templates") or {}).get("short_exit"),
+            },
+            "p1_grid_long": wf_long.get("p1_grid"),
+            "p2_grid_long": wf_long.get("p2_grid"),
+            "p1_grid_short": wf_short.get("p1_grid"),
+            "p2_grid_short": wf_short.get("p2_grid"),
             "oos_metrics": combined_metrics,
             "overlapping_sum_metrics": overlap_metrics_clean,
             "windows": wf_long["windows"],
@@ -1786,6 +1805,9 @@ class StratGenRouter:
         ):
             if k in args and args[k] is not None:
                 setattr(export_cfg, k, args[k])
+        rule_templates = args.get("rule_templates")
+        if rule_templates is None and src and isinstance(src.get("rule_templates"), dict):
+            rule_templates = src.get("rule_templates")
         out = generate_ninjatrader8_code(
             name,
             sym,
@@ -1796,6 +1818,15 @@ class StratGenRouter:
             wfo_windows_long=wf_l,
             wfo_windows_short=wf_s,
             timeframe=tf,
+            rule_templates=rule_templates,
+            p1_name=args.get("p1_name"),
+            p2_name=args.get("p2_name"),
+            p1_grid=args.get("p1_grid") or (src.get("p1_grid") if src else None),
+            p2_grid=args.get("p2_grid") or (src.get("p2_grid") if src else None),
+            p1_grid_long=args.get("p1_grid_long") or (src.get("p1_grid_long") if src else None),
+            p2_grid_long=args.get("p2_grid_long") or (src.get("p2_grid_long") if src else None),
+            p1_grid_short=args.get("p1_grid_short") or (src.get("p1_grid_short") if src else None),
+            p2_grid_short=args.get("p2_grid_short") or (src.get("p2_grid_short") if src else None),
         )
         nt_dir = args.get("ninja_strategies_path") or export_cfg.ninja_strategies_path
         if nt_dir and out.get("code"):
